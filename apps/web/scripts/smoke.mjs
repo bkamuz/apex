@@ -1621,9 +1621,11 @@ console.log('\n[18] genus preview, file and library');
   await page.getByTestId('genus-exit').click();
   if (await page.getByTestId('genus-exit-dialog').count()) await page.getByTestId('genus-exit-discard').click();
   await page.waitForFunction(() => !document.querySelector('[data-testid="genus-editor"]'));
-  page.once('dialog', (d) => d.accept());
   await page.getByTestId('file-menu-summary').click();
   await page.getByTestId('new-project').click();
+  // A dirty model asks with the in-app confirm. The native dialog is gone.
+  await page.waitForSelector('[data-testid="confirm-dialog"]');
+  await page.getByTestId('confirm-accept').click();
   await page.waitForFunction((id) => !document.querySelector(`[data-kind="component_def"][data-id="${id}"]`), genusId);
   check('library survives a new project', (await page.getByTestId(`genus-library-row-${genusId}`).count()) === 1);
   await page.getByTestId(`genus-library-insert-${genusId}`).click();
