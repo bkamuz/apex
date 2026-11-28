@@ -58,6 +58,8 @@ export const en: MessageCatalog = {
   'chrome.sampleLoaded': 'Sample house project loaded',
   'chrome.loadSampleTitle': 'Replace this project with the sample house.',
   'chrome.loadSampleConfirm': 'Replace the current project with the sample house?',
+  'chrome.confirmAccept': 'OK',
+  'chrome.confirmCancel': 'Cancel',
   'chrome.secondaryView': 'Secondary view',
 
   // —— Getting started ——
@@ -298,6 +300,7 @@ export const en: MessageCatalog = {
   // —— Tool hints ——
   'tool.select.hint':
     'Hover to highlight. Tab cycles stacked objects. Click to select. Middle mouse pans, right mouse orbits, wheel zooms.',
+  'tool.select.cycle': '{name} ({n}/{total}, Tab)',
   'tool.select.terrainHint':
     'Terrain edit: click empty spot on the top to add a point · drag or PgUp/PgDn for height · Esc exits',
   'tool.select.terrainEditHint':
@@ -341,6 +344,7 @@ export const en: MessageCatalog = {
   'tool.apex.detach.needAny': 'Select an element first.',
   'tool.apex.booleanTool.hintA': 'Click solid A.',
   'tool.apex.booleanTool.hintB': 'Click solid B. The result is A minus B; change the operation in Properties.',
+  'tool.apex.booleanTool.cycle': '{name} ({n}/{total}, Tab: next)',
   'tool.level.hint': 'Click to add a level 3 m above the highest level.',
   'tool.detect-rooms.hint': 'Click to create spaces from closed wall loops on the active level.',
   'tool.detect-rooms.found': 'Created {n} spaces on the active level.',

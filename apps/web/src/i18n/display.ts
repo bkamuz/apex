@@ -98,6 +98,17 @@ export function instanceDisplayName(name: string): string {
   return name;
 }
 
+/**
+ * Status-line hover text. The stored instance name stays English; the label
+ * follows the locale. A stack adds the position and the Tab key.
+ */
+export function selectHoverSuffix(name: string, index: number, count: number): string {
+  const shown = instanceDisplayName(name);
+  if (count <= 1) return ` · ${shown}`;
+  const n = (index % count) + 1;
+  return ` · ${t('tool.select.cycle', { name: shown, n, total: count })}`;
+}
+
 /** Display name for a view: default core names ("L1 — Plan 2", "3D View") are shown localized. */
 export function viewDisplayName(name: string): string {
   const plan = /^(.*) — Plan( \d+)?$/.exec(name);

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { SceneDto } from '../types';
+import { reconcileDocumentTabs } from '../ui/documentTabs';
 import type { DocumentTab } from '../ui/ViewTabBar';
 
 const TABS_KEY = 'apex.documentTabs';
@@ -27,33 +28,35 @@ export function useDocumentTabs(scene: SceneDto | null) {
   const [activeTab, setActiveTab] = useState<DocumentTab | null>(null);
   const [splitTab, setSplitTab] = useState<DocumentTab | null>(null);
   const [splitEnabled, setSplitEnabled] = useState(false);
-  const seededRef = useRef(false);
 
   const views = scene?.views ?? [];
   const sheets = scene?.sheets ?? [];
+  // Seed an empty strip once. Closing the last tab must not open it again.
+  const seedIfEmptyRef = useRef(openTabs.length === 0);
+  if (openTabs.length > 0) seedIfEmptyRef.current = false;
+
+  // Adjust during render so the first paint after a project replace already
+  // shows the new plan and 3D tabs, not the previous document's ids.
+  const pending = reconcileDocumentTabs(
+    openTabs,
+    activeTab,
+    splitTab,
+    views,
+    sheets,
+    scene?.active_level_id ?? null,
+    seedIfEmptyRef.current,
+  );
+  if (pending) {
+    setOpenTabs(pending.open);
+    setActiveTab(pending.active);
+    setSplitTab(pending.split);
+  } else if (scene && activeTab == null && openTabs.length > 0) {
+    setActiveTab(openTabs[0] ?? null);
+  }
 
   useEffect(() => {
     storeTabs(openTabs);
   }, [openTabs]);
-
-  useEffect(() => {
-    if (!scene || seededRef.current) return;
-    if (views.length === 0) return;
-    seededRef.current = true;
-    if (openTabs.length === 0) {
-      const plan = views.find((v) => v.kind.kind === 'plan') ?? views[0];
-      const threeD = views.find((v) => v.kind.kind === 'three_d');
-      const tabs: DocumentTab[] = [{ kind: 'view', id: plan.id }];
-      if (threeD && threeD.id !== plan.id) tabs.push({ kind: 'view', id: threeD.id });
-      setOpenTabs(tabs);
-      setActiveTab(tabs[0] ?? null);
-      if (tabs.length > 1) {
-        setSplitTab(tabs[1] ?? null);
-      }
-    } else {
-      setActiveTab((prev) => prev ?? openTabs[0] ?? null);
-    }
-  }, [scene, views, openTabs]);
 
   const openTab = useCallback((tab: DocumentTab) => {
     setOpenTabs((prev) => {

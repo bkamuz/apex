@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { en } from '../src/i18n/catalogs/en.ts';
 import { ru } from '../src/i18n/catalogs/ru.ts';
-import { instanceDisplayName } from '../src/i18n/display.ts';
+import { instanceDisplayName, selectHoverSuffix } from '../src/i18n/display.ts';
 import { setLocale } from '../src/i18n/t.ts';
 import { localizeDocumentName } from '../src/ui/sampleLabels.ts';
 import { viewsByType } from '../src/ui/viewModel.ts';
@@ -63,6 +63,15 @@ test('default instance names follow the locale without rewriting the stored stri
   setLocale('en');
   assert.equal(instanceDisplayName('Door 1'), 'Door 1');
   assert.equal(instanceDisplayName('Wall 22'), 'Wall 22');
+});
+
+test('hover status names follow the locale', () => {
+  setLocale('ru');
+  assert.equal(selectHoverSuffix('Site surface 2', 0, 2), ' · Покрытие участка 2 (1 из 2, Tab)');
+  assert.equal(selectHoverSuffix('Terrain 1', 0, 1), ' · Рельеф 1');
+  setLocale('en');
+  assert.equal(selectHoverSuffix('Site surface 2', 0, 2), ' · Site surface 2 (1/2, Tab)');
+  assert.equal(selectHoverSuffix('Terrain 1', 0, 1), ' · Terrain 1');
 });
 
 test('view browser folders use the locale, not the English type label', () => {
