@@ -239,6 +239,7 @@ import {
 } from './plugins';
 import { FileMenu } from './ui/FileMenu';
 import { ConfirmDialog } from './ui/ConfirmDialog';
+import { confirmDialogIsOpen } from './ui/confirmKeys';
 
 const DEFAULT_LEVEL_RISE = 3;
 
@@ -2240,6 +2241,9 @@ export default function App() {
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      // Registered before ConfirmDialog, so the dialog cannot stop this
+      // listener. Escape, Delete, and letter shortcuts must not run under it.
+      if (confirmDialogIsOpen()) return;
       // The genus editor mode owns the keyboard while it is open.
       if (isGenusEditorOpen()) return;
       if (e.key === 'Escape' || e.code === 'Escape') {
@@ -3537,6 +3541,10 @@ export default function App() {
 
   useEffect(() => {
     const onFileKeyDown = (e: KeyboardEvent) => {
+      // Same capture-order reason as the viewport handler: Ctrl+N / Ctrl+O
+      // would replace the project, or swap the pending confirm, while the
+      // dialog is still open.
+      if (confirmDialogIsOpen()) return;
       if (isGenusEditorOpen() || isGenusTestActive()) return;
       const active = document.activeElement;
       const typing =
