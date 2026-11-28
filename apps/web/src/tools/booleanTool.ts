@@ -1,4 +1,4 @@
-import { t } from '../i18n';
+import { instanceDisplayName, t } from '../i18n';
 import { apexCreateElement } from '../wasm/apex';
 import { ApexIcons } from './icons';
 import type { Tool } from './Tool';
@@ -32,10 +32,12 @@ export function createBooleanTool(): Tool {
   let candidates: Candidate[] = [];
   let index = 0;
   const current = () => candidates[index % Math.max(1, candidates.length)] ?? null;
-  const cycleHint = () =>
-    candidates.length > 1
-      ? ` — ${current()?.name ?? ''} (${(index % candidates.length) + 1}/${candidates.length}, Tab: next)`
-      : '';
+  const cycleHint = () => {
+    if (candidates.length <= 1) return '';
+    const name = instanceDisplayName(current()?.name ?? '');
+    const n = (index % candidates.length) + 1;
+    return ` — ${t('tool.apex.booleanTool.cycle', { name, n, total: candidates.length })}`;
+  };
   return {
     id: BOOLEAN_TOOL_ID,
     label: 'Boolean',

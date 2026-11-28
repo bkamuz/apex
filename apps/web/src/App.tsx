@@ -238,6 +238,8 @@ import {
   underlayLinkerRegistry,
 } from './plugins';
 import { FileMenu } from './ui/FileMenu';
+import { ConfirmDialog } from './ui/ConfirmDialog';
+import { confirmDialogIsOpen } from './ui/confirmKeys';
 
 const DEFAULT_LEVEL_RISE = 3;
 
@@ -466,6 +468,9 @@ export default function App() {
   viewNavigationRef.current = viewNavigation;
   const [scene, setScene] = useState<SceneDto | null>(null);
   const sceneRef = useRef<SceneDto | null>(null);
+  /** Remounts the model browser when a replace leaves none of the previous elements. */
+  const [browserEpoch, setBrowserEpoch] = useState(0);
+  const browserIdsRef = useRef<Set<string> | null>(null);
   const documentTabs = useDocumentTabs(scene);
   const {
     openTabs,
@@ -523,6 +528,21 @@ export default function App() {
   selectedUnderlayRef.current = selectedUnderlay;
   selectedCountRef.current = scene?.selected_ids?.length ?? 0;
   sceneRef.current = scene;
+
+  useEffect(() => {
+    const ids = new Set((scene?.elements ?? []).map((el) => el.id));
+    const prev = browserIdsRef.current;
+    browserIdsRef.current = ids;
+    if (!prev || prev.size === 0) return;
+    let shared = false;
+    for (const id of prev) {
+      if (ids.has(id)) {
+        shared = true;
+        break;
+      }
+    }
+    if (!shared) setBrowserEpoch((n) => n + 1);
+  }, [scene]);
 
   const [shapeEditing, setShapeEditing] = useState(false);
   const [shapeHandle, setShapeHandle] = useState<number | null>(null);
@@ -2004,12 +2024,53 @@ export default function App() {
     rendererRef.current?.fitViewExtents();
   }, []);
 
+  const appliedViewRef = useRef<string | null>(null);
+  const presentView = useCallback((viewId: string) => {
+    const current = sceneRef.current;
+    const view = findView(current, viewId);
+    const renderer = rendererRef.current;
+    if (!view || !renderer) return;
+    appliedViewRef.current = viewId;
+    applyViewToRenderer(view, renderer);
+    switch (view.kind.kind) {
+      case 'plan':
+        viewNavigationRef.current = 'plan';
+        setViewNavigation('plan');
+        setProjection('orthographic');
+        renderer.setViewNavigation('plan');
+        if (view.kind.level_id && current && view.kind.level_id !== current.active_level_id) {
+          try {
+            applySceneRef.current(apexSetActiveLevel(view.kind.level_id));
+          } catch {
+            /* ignore */
+          }
+        }
+        break;
+      case 'three_d': {
+        viewNavigationRef.current = '3d';
+        setViewNavigation('3d');
+        const mode = projectionFromStored(view.kind.projection);
+        setProjection(mode);
+        renderer.setViewNavigation('3d');
+        renderer.setProjection(mode);
+        break;
+      }
+      case 'section':
+        break;
+      default: {
+        const exhaustive: never = view.kind;
+        return exhaustive;
+      }
+    }
+  }, []);
+
   const onSelectDocumentTab = useCallback(
     (tab: DocumentTab) => {
       setActiveTab(tab);
       openTab(tab);
+      if (tab.kind === 'view') presentView(tab.id);
     },
-    [openTab, setActiveTab],
+    [openTab, presentView, setActiveTab],
   );
 
   const runViewAction = useCallback(
@@ -2145,40 +2206,20 @@ export default function App() {
 
   // Apply a view's camera/level once when its tab opens. Re-running on every
   // active-level change would snap the level back to the view's and undo the
-  // user's pick in the level list.
-  const appliedViewRef = useRef<string | null>(null);
+  // user's pick in the level list. A click also calls presentView directly so
+  // choosing an already-highlighted tab still opens that camera.
   useEffect(() => {
     if (!ready || activeTab?.kind !== 'view' || !activeViewId || !scene) {
       if (activeTab?.kind !== 'view') appliedViewRef.current = null;
       return;
     }
     if (appliedViewRef.current === activeViewId) return;
-    const view = findView(scene, activeViewId);
-    const renderer = rendererRef.current;
-    if (!view || !renderer) return;
-    appliedViewRef.current = activeViewId;
-    applyViewToRenderer(view, renderer);
-    if (view.kind.kind === 'plan') {
-      viewNavigationRef.current = 'plan';
-      setViewNavigation('plan');
-      setProjection('orthographic');
-      renderer.setViewNavigation('plan');
-      if (view.kind.level_id && view.kind.level_id !== scene.active_level_id) {
-        try {
-          applyScene(apexSetActiveLevel(view.kind.level_id));
-        } catch {
-          /* ignore */
-        }
-      }
-    } else if (view.kind.kind === 'three_d') {
-      viewNavigationRef.current = '3d';
-      setViewNavigation('3d');
-      const mode = projectionFromStored(view.kind.projection);
-      setProjection(mode);
-      renderer.setViewNavigation('3d');
-      renderer.setProjection(mode);
+    if (!findView(scene, activeViewId)) {
+      appliedViewRef.current = null;
+      return;
     }
-  }, [activeTab?.kind, activeViewId, applyScene, ready, scene]);
+    presentView(activeViewId);
+  }, [activeTab?.kind, activeViewId, presentView, ready, scene]);
 
   useEffect(() => {
     if (!splitEnabled) {
@@ -2200,6 +2241,9 @@ export default function App() {
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      // Registered before ConfirmDialog, so the dialog cannot stop this
+      // listener. Escape, Delete, and letter shortcuts must not run under it.
+      if (confirmDialogIsOpen()) return;
       // The genus editor mode owns the keyboard while it is open.
       if (isGenusEditorOpen()) return;
       if (e.key === 'Escape' || e.code === 'Escape') {
@@ -2477,7 +2521,7 @@ export default function App() {
         (window as unknown as { __apexTest?: unknown }).__apexTest = {
           /** Geometry kernel: 'smlib' (default, exact) or 'mesh'. */
           setKernel: (name: 'mesh' | 'smlib') => {
-            applyScene(selectKernel(name));
+            applySceneRef.current(selectKernel(name));
             setKernelEpoch((n) => n + 1);
           },
           kernelStats: () => ({ ...kernelStats, kernel: currentKernel() }),
@@ -2498,7 +2542,7 @@ export default function App() {
             getScene: apexGetScene,
           },
           /** Run a project command the way the UI does (scene + kernel pump). */
-          command: (cmd: Record<string, unknown>) => applyScene(apexCommandScene(cmd)),
+          command: (cmd: Record<string, unknown>) => applySceneRef.current(apexCommandScene(cmd)),
           worldToClient: (p: Vec3) => rendererRef.current?.worldToClient(p) ?? null,
           screenToGround: (clientX: number, clientY: number, elevation?: number) =>
             rendererRef.current?.screenToGround(
@@ -2514,14 +2558,14 @@ export default function App() {
           setCamera: (c: Parameters<ViewportRenderer['setCamera']>[0]) => rendererRef.current?.setCamera(c),
           /** Replace the document with the built-in sample house (tests / demos). */
           loadSampleProject: () => {
-            applyScene(buildSampleProject(), true);
+            applySceneRef.current(buildSampleProject(), true);
             setShowGettingStarted(false);
             return true;
           },
           /** Select the newest element of a component (e.g. 'apex.roof_pitched'). */
           selectLast: (componentId: string) => {
             const hit = apexListElements().filter((e) => e.component_id === componentId).pop();
-            if (hit) applyScene(apexSelectElement(hit.id));
+            if (hit) applySceneRef.current(apexSelectElement(hit.id));
             return hit?.id ?? null;
           },
           /** Select the element of a category whose anchors' midpoint is nearest (x, y, z). */
@@ -2535,7 +2579,7 @@ export default function App() {
               const d = Math.hypot(m[0] - p[0], m[1] - p[1], m[2] - p[2]);
               if (!best || d <= best.d + 1e-6) best = { id: e.id, d }; // ties: newest wins
             }
-            applyScene(apexSelectElement(best?.id ?? null));
+            applySceneRef.current(apexSelectElement(best?.id ?? null));
             return best?.id ?? null;
           },
           /** Multi-hit stack under a client point (nearest first). */
@@ -2561,21 +2605,21 @@ export default function App() {
               section: apexSelectSectionCut,
               space: apexSelectSpace,
             }[kind];
-            if (fn) applyScene(fn(id));
+            if (fn) applySceneRef.current(fn(id));
           },
           /** Select several elements at once (tests / screenshots). */
           selectElements: (ids: string[]) => {
-            applyScene(apexSelectElement(ids[0] ?? null));
-            for (const id of ids.slice(1)) applyScene(apexToggleSelectElement(id));
+            applySceneRef.current(apexSelectElement(ids[0] ?? null));
+            for (const id of ids.slice(1)) applySceneRef.current(apexToggleSelectElement(id));
           },
           clearSelection: () => {
-            applyScene(apexSelectElement(null));
-            applyScene(apexSelectReference(null));
-            applyScene(apexSelectGridAxis(null));
-            applyScene(apexSelectConstructionLine(null));
-            applyScene(apexSelectSectionCut(null));
-            applyScene(apexSelectSpace(null));
-            applyScene(apexSelectUnderlay(null));
+            applySceneRef.current(apexSelectElement(null));
+            applySceneRef.current(apexSelectReference(null));
+            applySceneRef.current(apexSelectGridAxis(null));
+            applySceneRef.current(apexSelectConstructionLine(null));
+            applySceneRef.current(apexSelectSectionCut(null));
+            applySceneRef.current(apexSelectSpace(null));
+            applySceneRef.current(apexSelectUnderlay(null));
           },
         };
 
@@ -2628,7 +2672,7 @@ export default function App() {
           }
         }
         if (!cancelled) {
-          applyScene(initial, false);
+          applySceneRef.current(initial, false);
           setSelectedLevelId(initial.active_level_id);
           try {
             cleanProjectJsonRef.current = apexExportProject();
@@ -2654,7 +2698,7 @@ export default function App() {
       rendererRef.current?.dispose();
       rendererRef.current = null;
     };
-  }, [applyScene, syncCatalog]);
+  }, [syncCatalog]);
 
   const closeMobileMenu = useCallback(() => setMobileMenuOpen(false), []);
   const openMobileMenu = useCallback((tab?: MobileMenuTab) => {
@@ -3198,12 +3242,32 @@ export default function App() {
     setProjectDirty(isProjectDirty());
   }, [isProjectDirty]);
 
+  const [confirmMessage, setConfirmMessage] = useState<string | null>(null);
+  const confirmActionRef = useRef<(() => void) | null>(null);
+  const askConfirm = useCallback((message: string, onAccept: () => void) => {
+    confirmActionRef.current = onAccept;
+    setConfirmMessage(message);
+  }, []);
+  const acceptConfirm = useCallback(() => {
+    const action = confirmActionRef.current;
+    confirmActionRef.current = null;
+    setConfirmMessage(null);
+    action?.();
+  }, []);
+  const cancelConfirm = useCallback(() => {
+    confirmActionRef.current = null;
+    setConfirmMessage(null);
+  }, []);
+
   const confirmDiscardIfDirty = useCallback(
-    (message: string) => {
-      if (!isProjectDirty()) return true;
-      return window.confirm(message);
+    (message: string, onAccept: () => void) => {
+      if (!isProjectDirty()) {
+        onAccept();
+        return;
+      }
+      askConfirm(message, onAccept);
     },
-    [isProjectDirty],
+    [askConfirm, isProjectDirty],
   );
 
   const writeProjectFile = useCallback(
@@ -3331,21 +3395,24 @@ export default function App() {
       setInfo(t('genusEditor.test.busy'));
       return;
     }
-    if (!confirmDiscardIfDirty(t('chrome.openConfirm'))) return;
-    if (isTauriShell()) {
-      void (async () => {
-        try {
-          const accept = ['application/json', '.json', ...importers.map((i) => i.accept)];
-          const opened = await openTextFileDesktop(filtersFromAccept(accept));
-          if (!opened) return;
-          await loadProjectFromText(opened.name, opened.text, opened.path);
-        } catch (err) {
-          setError(err instanceof Error ? err.message : String(err));
-        }
-      })();
-      return;
-    }
-    fileRef.current?.click();
+    const open = () => {
+      if (isTauriShell()) {
+        void (async () => {
+          try {
+            const accept = ['application/json', '.json', ...importers.map((i) => i.accept)];
+            const opened = await openTextFileDesktop(filtersFromAccept(accept));
+            if (!opened) return;
+            await loadProjectFromText(opened.name, opened.text, opened.path);
+          } catch (err) {
+            setError(err instanceof Error ? err.message : String(err));
+          }
+        })();
+        return;
+      }
+      // Called from the confirm button's click so the file dialog keeps the user gesture.
+      fileRef.current?.click();
+    };
+    confirmDiscardIfDirty(t('chrome.openConfirm'), open);
   }, [confirmDiscardIfDirty, importers, loadProjectFromText, t]);
 
   const onOpenProjectFile = useCallback(
@@ -3414,51 +3481,57 @@ export default function App() {
       setInfo(t('genusEditor.test.busy'));
       return;
     }
+    const load = () => {
+      try {
+        const next = buildSampleProject();
+        // Drop the previous file so Save cannot overwrite it with the sample.
+        clearStoredProject();
+        projectFilePathRef.current = null;
+        applyScene(next, true);
+        markProjectClean(undefined, DEFAULT_PROJECT_FILENAME);
+        setShowGettingStarted(false);
+        setInfo('chrome.sampleLoaded');
+        setError(null);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : String(err));
+      }
+    };
     const hasModel = (sceneRef.current?.elements.length ?? 0) > 0;
     if (hasModel || isProjectDirty()) {
-      if (!window.confirm(t('chrome.loadSampleConfirm'))) return;
+      askConfirm(t('chrome.loadSampleConfirm'), load);
+      return;
     }
-    try {
-      const next = buildSampleProject();
-      // Drop the previous file so Save cannot overwrite it with the sample.
-      clearStoredProject();
-      projectFilePathRef.current = null;
-      applyScene(next, true);
-      markProjectClean(undefined, DEFAULT_PROJECT_FILENAME);
-      setShowGettingStarted(false);
-      setInfo('chrome.sampleLoaded');
-      setError(null);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    }
-  }, [applyScene, isProjectDirty, markProjectClean, t]);
+    load();
+  }, [applyScene, askConfirm, isProjectDirty, markProjectClean, t]);
 
   const onNewProject = useCallback(() => {
     if (isGenusTestActive()) {
       setInfo(t('genusEditor.test.busy'));
       return;
     }
-    if (!confirmDiscardIfDirty(t('chrome.newProjectConfirm'))) return;
-    try {
-      const next = apexNewProject();
-      clearStoredProject();
-      projectFilePathRef.current = null;
-      applyScene(next, true);
-      syncCatalog();
-      setPlacementDraft({});
-      markProjectClean(undefined, DEFAULT_PROJECT_FILENAME);
-      setError(null);
-      setInfo(null);
+    const create = () => {
       try {
-        if (localStorage.getItem('apex.gettingStarted.dismissed') !== '1') {
+        const next = apexNewProject();
+        clearStoredProject();
+        projectFilePathRef.current = null;
+        applyScene(next, true);
+        syncCatalog();
+        setPlacementDraft({});
+        markProjectClean(undefined, DEFAULT_PROJECT_FILENAME);
+        setError(null);
+        setInfo(null);
+        try {
+          if (localStorage.getItem('apex.gettingStarted.dismissed') !== '1') {
+            setShowGettingStarted(true);
+          }
+        } catch {
           setShowGettingStarted(true);
         }
-      } catch {
-        setShowGettingStarted(true);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : String(err));
       }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    }
+    };
+    confirmDiscardIfDirty(t('chrome.newProjectConfirm'), create);
   }, [applyScene, confirmDiscardIfDirty, markProjectClean, syncCatalog, t]);
 
   useEffect(() => {
@@ -3468,6 +3541,10 @@ export default function App() {
 
   useEffect(() => {
     const onFileKeyDown = (e: KeyboardEvent) => {
+      // Same capture-order reason as the viewport handler: Ctrl+N / Ctrl+O
+      // would replace the project, or swap the pending confirm, while the
+      // dialog is still open.
+      if (confirmDialogIsOpen()) return;
       if (isGenusEditorOpen() || isGenusTestActive()) return;
       const active = document.activeElement;
       const typing =
@@ -4094,6 +4171,7 @@ export default function App() {
             onDoubleClick={() => updateSidebar({ width: 248 })}
           />
           <ProjectBrowser
+            key={browserEpoch}
             tab={sidebar.tab}
             onTabChange={setSidebarTab}
             onCollapse={toggleSidebar}
@@ -4141,6 +4219,9 @@ export default function App() {
       <div className="viewport-wrap">
         {!ready && !error && <div className="loading">{t('chrome.loading')}</div>}
         {error && <div className="error-banner">{error}</div>}
+        {confirmMessage ? (
+          <ConfirmDialog message={confirmMessage} onConfirm={acceptConfirm} onCancel={cancelConfirm} />
+        ) : null}
         {showGettingStarted && elements.length === 0 ? (
           <GettingStartedPanel
             onDismiss={() => {
@@ -4252,6 +4333,7 @@ export default function App() {
             }
             elements={
               <ProjectBrowser
+                key={browserEpoch}
                 tab={sidebar.tab}
                 onTabChange={setSidebarTab}
                 elements={elements}

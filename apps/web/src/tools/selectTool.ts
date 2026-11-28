@@ -1,4 +1,4 @@
-import { t } from '../i18n';
+import { selectHoverSuffix, t } from '../i18n';
 import type { Vec3 } from '../viewport/ViewportRenderer';
 import { ApexIcons } from './icons';
 import type { Tool, ToolContext } from './Tool';
@@ -94,8 +94,7 @@ export function createSelectTool(): Tool {
     if (candidates.length === 0) return '';
     const cur = current();
     if (!cur) return '';
-    if (candidates.length === 1) return ` · ${cur.name}`;
-    return ` · ${cur.name} (${(index % candidates.length) + 1}/${candidates.length}, Tab)`;
+    return selectHoverSuffix(cur.name, index, candidates.length);
   };
 
   return {

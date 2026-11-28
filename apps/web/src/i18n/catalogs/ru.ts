@@ -58,6 +58,8 @@ export const ru: MessageCatalog = {
   'chrome.sampleLoaded': 'Загружен образец дома',
   'chrome.loadSampleTitle': 'Заменить этот проект образцом дома.',
   'chrome.loadSampleConfirm': 'Заменить текущий проект образцом дома?',
+  'chrome.confirmAccept': 'ОК',
+  'chrome.confirmCancel': 'Отмена',
   'chrome.secondaryView': 'Второй вид',
 
   'gettingStarted.kicker': 'Начните здесь',
@@ -288,6 +290,7 @@ export const ru: MessageCatalog = {
 
   'tool.select.hint':
     'Наведение подсвечивает. Tab перебирает наложения. Щелчок выбирает. Средняя кнопка панорамирует, правая вращает, колесо приближает.',
+  'tool.select.cycle': '{name} ({n} из {total}, Tab)',
   'tool.select.terrainHint':
     'Правка рельефа: клик по свободному месту на верхе — добавить точку · перетащите или PgUp/PgDn — высота · Esc — выход',
   'tool.select.terrainEditHint':
@@ -332,6 +335,7 @@ export const ru: MessageCatalog = {
   'tool.apex.booleanTool.hintA': 'Щёлкните тело A.',
   'tool.apex.booleanTool.hintB':
     'Щёлкните тело B. Результат — A минус B; операцию можно сменить в свойствах.',
+  'tool.apex.booleanTool.cycle': '{name} ({n} из {total}, Tab: далее)',
   'tool.level.hint': 'Щёлкните, чтобы добавить уровень на 3 м выше самого верхнего.',
   'tool.detect-rooms.hint': 'Щёлкните, чтобы создать помещения по замкнутым контурам стен на активном уровне.',
   'tool.detect-rooms.found': 'Создано помещений на активном уровне: {n}.',

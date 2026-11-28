@@ -20,6 +20,7 @@ export {
   exporterDisplayTitle,
   componentDisplayName,
   instanceDisplayName,
+  selectHoverSuffix,
   viewDisplayName,
   speciesDisplayName,
   BUILTIN_SPECIES_IDS,
