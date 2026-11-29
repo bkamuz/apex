@@ -19,9 +19,20 @@ import { profileLabel } from './profileModel';
 import { ViewsSheetsPanel } from './ViewsSheetsPanel';
 import type { SheetDto, ViewDto } from '../types';
 import { matchesBrowserSearch, type SidebarTab } from './sidebarPrefs';
+import {
+  browserDetailText,
+  BROWSER_KIND_SHOWS,
+  parseBrowserViewPrefs,
+  passesKindFilter,
+  type BrowserDensity,
+  type BrowserDetail,
+  type BrowserGroupBy,
+  type BrowserKindShow,
+  type BrowserSortBy,
+  type BrowserViewPrefs,
+} from './browserLayout';
 
-export type BrowserGroupBy = 'kind' | 'category' | 'level' | 'profile' | 'none';
-export type BrowserSortBy = 'name' | 'kind' | 'category';
+export type { BrowserGroupBy, BrowserSortBy };
 
 interface Props {
   /** Active browser tab (Виды / Модель / Роды). */
@@ -95,6 +106,17 @@ interface GenusRowActions {
 }
 const GenusRowContext = createContext<GenusRowActions | null>(null);
 
+interface BrowserLayout {
+  groupBy: BrowserGroupBy;
+  density: BrowserDensity;
+  detail: BrowserDetail;
+}
+const BrowserLayoutContext = createContext<BrowserLayout>({
+  groupBy: 'category',
+  density: 'comfortable',
+  detail: 'auto',
+});
+
 interface BrowserItem {
   key: string;
   kind:
@@ -119,28 +141,15 @@ interface BrowserItem {
   parentId?: string | null;
 }
 
-interface BrowserPrefs {
-  groupBy: BrowserGroupBy;
-  sortBy: BrowserSortBy;
-  collapsed: Partial<Record<BrowserGroupBy, string[]>>;
-}
+type BrowserPrefs = BrowserViewPrefs;
 
 const BROWSER_PREFS_KEY = 'apex.browser.v2';
 
 function loadPrefs(): BrowserPrefs {
   try {
-    const raw = localStorage.getItem(BROWSER_PREFS_KEY);
-    if (!raw) {
-      return { groupBy: 'category', sortBy: 'name', collapsed: {} };
-    }
-    const parsed = JSON.parse(raw) as Partial<BrowserPrefs>;
-    return {
-      groupBy: parsed.groupBy ?? 'category',
-      sortBy: parsed.sortBy ?? 'name',
-      collapsed: parsed.collapsed ?? {},
-    };
+    return parseBrowserViewPrefs(localStorage.getItem(BROWSER_PREFS_KEY));
   } catch {
-    return { groupBy: 'category', sortBy: 'name', collapsed: {} };
+    return parseBrowserViewPrefs(null);
   }
 }
 
@@ -214,7 +223,6 @@ function isGroupExpanded(
 
 interface BrowserTreeItemProps {
   item: BrowserItem;
-  components: readonly ComponentDto[];
   isSelected: boolean;
   depth?: number;
   onSelectInstance: (id: string, multi: boolean) => void;
@@ -299,7 +307,6 @@ function orderWithParentHierarchy(items: BrowserItem[]): { item: BrowserItem; de
 
 function BrowserTreeItem({
   item,
-  components,
   isSelected,
   depth = 0,
   onSelectInstance,
@@ -316,18 +323,14 @@ function BrowserTreeItem({
   const genusRows = useContext(GenusRowContext);
   const genusRow = isComponentDef && (item.hasGenus || item.builtIn) && genusRows !== null;
   const genusActive = genusRow && genusRows?.activeId === item.id;
+  const layout = useContext(BrowserLayoutContext);
+  const meta = browserDetailText(item, layout.detail, layout.groupBy);
+  const subtitle = [meta, item.builtIn ? t('browser.badge.builtIn') : ''].filter(Boolean).join(' · ');
   const openGenus = () => {
     if (!genusRows) return;
     if (item.builtIn) genusRows.onDeriveGenus?.(item.id);
     else genusRows.onOpenGenus?.(item.id);
   };
-  const isDatum =
-    item.kind === 'reference' ||
-    item.kind === 'grid_axis' ||
-    item.kind === 'construction_line' ||
-    item.kind === 'section_cut' ||
-    item.kind === 'space';
-
   return (
     <li
       data-kind={item.kind}
@@ -335,7 +338,7 @@ function BrowserTreeItem({
       data-parent-id={item.parentId ?? undefined}
       data-depth={depth}
       data-builtin={item.builtIn ? 'true' : undefined}
-      className={isSelected || genusActive ? 'selected' : ''}
+      className={`browser-row${layout.density === 'compact' ? ' is-compact' : ''}${isSelected || genusActive ? ' selected' : ''}`}
       style={depth > 0 ? { paddingLeft: 10 + depth * 14 } : undefined}
       onDoubleClick={genusRow ? openGenus : undefined}
       onClick={(event) => {
@@ -354,17 +357,10 @@ function BrowserTreeItem({
         else onSelectInstance(item.id, event.ctrlKey || event.metaKey);
       }}
     >
-      <span>
-        {item.name}
-        <span className={`kind-badge kind-${item.kind}`}>{kindBadge(item.kind, depth)}</span>
-        {item.builtIn ? <span className="kind-badge kind-builtin">{t('browser.badge.builtIn')}</span> : null}
-      </span>
-      <span className="cat">
-        {isType || isComponentDef
-          ? categoryDisplayLabel(item.category, components)
-          : isDatum
-            ? item.levelName
-            : item.profileName}
+      <span className={`browser-mark kind-${item.kind}`} title={kindBadge(item.kind, depth)} aria-hidden="true" />
+      <span className="browser-row-text">
+        <span className="browser-row-name">{item.name}</span>
+        {subtitle ? <span className="browser-row-meta">{subtitle}</span> : null}
       </span>
       {genusActive ? (
         <span className="browser-genus-actions" data-testid={`browser-genus-actions-${item.id}`}>
@@ -435,7 +431,6 @@ function isItemSelected(
 interface BrowserTreeGroupProps {
   label: string;
   items: BrowserItem[];
-  components: readonly ComponentDto[];
   expanded: boolean;
   onToggle: () => void;
   selected: Set<string>;
@@ -459,7 +454,6 @@ interface BrowserTreeGroupProps {
 function BrowserTreeGroup({
   label,
   items,
-  components,
   expanded,
   onToggle,
   selected,
@@ -486,7 +480,7 @@ function BrowserTreeGroup({
           type="button"
           className="browser-tree-toggle"
           aria-expanded={expanded}
-          aria-label={`${expanded ? 'Collapse' : 'Expand'} ${label}`}
+          aria-label={t(expanded ? 'browser.collapseGroup' : 'browser.expandGroup', { name: label })}
           onClick={onToggle}
         >
           <span className="browser-tree-chevron" aria-hidden="true" />
@@ -500,7 +494,6 @@ function BrowserTreeGroup({
             <BrowserTreeItem
               key={item.key}
               item={item}
-              components={components}
               depth={depth}
               isSelected={isItemSelected(
                 item,
@@ -592,6 +585,9 @@ export function ProjectBrowser({
   const initial = loadPrefs();
   const [groupBy, setGroupBy] = useState<BrowserGroupBy>(initial.groupBy);
   const [sortBy, setSortBy] = useState<BrowserSortBy>(initial.sortBy);
+  const [density, setDensity] = useState<BrowserDensity>(initial.density);
+  const [detail, setDetail] = useState<BrowserDetail>(initial.detail);
+  const [show, setShow] = useState<BrowserKindShow[]>(initial.show);
   const [query, setQuery] = useState('');
   const [collapsed, setCollapsed] = useState<Partial<Record<BrowserGroupBy, string[]>>>(
     initial.collapsed,
@@ -604,12 +600,15 @@ export function ProjectBrowser({
       const prefs: BrowserPrefs = {
         groupBy,
         sortBy,
+        density,
+        detail,
+        show,
         collapsed,
         ...next,
       };
       storePrefs(prefs);
     },
-    [groupBy, sortBy, collapsed],
+    [groupBy, sortBy, density, detail, show, collapsed],
   );
 
   const setGroup = (value: BrowserGroupBy) => {
@@ -620,6 +619,21 @@ export function ProjectBrowser({
     setSortBy(value);
     persist({ sortBy: value });
   };
+  const setDensityPref = (value: BrowserDensity) => {
+    setDensity(value);
+    persist({ density: value });
+  };
+  const setDetailPref = (value: BrowserDetail) => {
+    setDetail(value);
+    persist({ detail: value });
+  };
+  const toggleShow = (bucket: BrowserKindShow) => {
+    const next = show.includes(bucket)
+      ? show.filter((entry) => entry !== bucket)
+      : [...show, bucket];
+    setShow(next);
+    persist({ show: next });
+  };
 
   const toggleGroup = (label: string) => {
     setCollapsed((prev) => {
@@ -628,9 +642,15 @@ export function ProjectBrowser({
         ? list.filter((entry) => entry !== label)
         : [...list, label];
       const next = { ...prev, [groupBy]: nextList };
-      storePrefs({ groupBy, sortBy, collapsed: next });
+      persist({ collapsed: next });
       return next;
     });
+  };
+
+  const setGroupsCollapsed = (labels: string[]) => {
+    const next = { ...collapsed, [groupBy]: labels };
+    setCollapsed(next);
+    persist({ collapsed: next });
   };
 
   const levelName = (id: string) =>
@@ -727,6 +747,9 @@ export function ProjectBrowser({
       tab === 'genera'
         ? [...componentDefs, ...types]
         : [...instances, ...refs, ...grids, ...lines, ...cuts, ...spaceItems];
+    if (tab === 'model') {
+      all = all.filter((item) => passesKindFilter(item.kind, show));
+    }
     if (query.trim()) {
       all = all.filter((item) =>
         matchesBrowserSearch(
@@ -756,6 +779,7 @@ export function ProjectBrowser({
     tab,
     query,
     sortBy,
+    show,
     locale,
     onDeriveGenus,
   ]);
@@ -784,8 +808,15 @@ export function ProjectBrowser({
         components.filter((def) => isUserAuthoredComponent(def) || (onDeriveGenus && isGenusComponent(def))).length
       : elements.length + references.length + gridAxes.length + constructionLines.length + sectionCuts.length + spaces.length;
 
+  const layout = useMemo<BrowserLayout>(
+    () => ({ groupBy, density, detail }),
+    [groupBy, density, detail],
+  );
+  const filtersNarrowed = tab === 'model' && show.length < BROWSER_KIND_SHOWS.length;
+
   return (
     <GenusRowContext.Provider value={genusRowActions}>
+    <BrowserLayoutContext.Provider value={layout}>
     <div className="project-browser" data-testid="project-browser" data-tab={tab}>
       <div className="browser-tabs" role="tablist" aria-label={tx('sidebar.tabsLabel')}>
         {tabs.map(({ id, key }) => (
@@ -887,7 +918,7 @@ export function ProjectBrowser({
         >
           {tx('browser.arrange')}
           <span className="browser-arrange-meta">
-            {groupBy === 'kind' ? tx('browser.arrange.kindMeta') : groupBy} · {sortBy}
+            {tx(`browser.group.${groupBy}`)} · {tx(`browser.sort.${sortBy}`)}
           </span>
         </button>
         {arrangeOpen ? (
@@ -920,15 +951,80 @@ export function ProjectBrowser({
                 <option value="category">{tx('browser.sort.category')}</option>
               </select>
             </label>
+            <label>
+              {tx('browser.density')}
+              <select
+                value={density}
+                aria-label={tx('browser.density')}
+                data-testid="browser-density"
+                onChange={(e) => setDensityPref(e.target.value as BrowserDensity)}
+              >
+                <option value="comfortable">{tx('browser.density.comfortable')}</option>
+                <option value="compact">{tx('browser.density.compact')}</option>
+              </select>
+            </label>
+            <label>
+              {tx('browser.detail')}
+              <select
+                value={detail}
+                aria-label={tx('browser.detail')}
+                data-testid="browser-detail"
+                onChange={(e) => setDetailPref(e.target.value as BrowserDetail)}
+              >
+                <option value="auto">{tx('browser.detail.auto')}</option>
+                <option value="level">{tx('browser.detail.level')}</option>
+                <option value="type">{tx('browser.detail.type')}</option>
+                <option value="none">{tx('browser.detail.none')}</option>
+              </select>
+            </label>
+            <div className="browser-arrange-actions">
+              <button
+                type="button"
+                data-testid="browser-collapse-all"
+                disabled={groupBy === 'none'}
+                onClick={() => setGroupsCollapsed(groups.map(([label]) => label))}
+              >
+                {tx('browser.collapseAll')}
+              </button>
+              <button
+                type="button"
+                data-testid="browser-expand-all"
+                disabled={groupBy === 'none'}
+                onClick={() => setGroupsCollapsed([])}
+              >
+                {tx('browser.expandAll')}
+              </button>
+            </div>
           </div>
         ) : null}
       </div>
+      {tab === 'model' ? (
+        <div className="browser-filters" role="group" aria-label={tx('browser.show')}>
+          {BROWSER_KIND_SHOWS.map((bucket) => {
+            const on = show.includes(bucket);
+            return (
+              <button
+                key={bucket}
+                type="button"
+                className={`browser-filter${on ? ' is-on' : ''}`}
+                aria-pressed={on}
+                data-testid={`browser-filter-${bucket}`}
+                onClick={() => toggleShow(bucket)}
+              >
+                {tx(`browser.filter.${bucket}`)}
+              </button>
+            );
+          })}
+        </div>
+      ) : null}
       <div className="browser-tree-scroll shell-scroll" data-testid="browser-tree-scroll">
         {groups.length === 0 ? (
           <div className="empty">
             {query.trim() && totalInTab > 0
               ? tx('browser.noMatches')
-              : tx(tab === 'genera' ? 'browser.emptyGenera' : 'browser.emptyModel')}
+              : filtersNarrowed
+                ? tx('browser.filter.none')
+                : tx(tab === 'genera' ? 'browser.emptyGenera' : 'browser.emptyModel')}
           </div>
         ) : groupBy === 'none' ? (
           <ul className="browser-tree-items browser-tree-items--flat">
@@ -936,7 +1032,6 @@ export function ProjectBrowser({
               <BrowserTreeItem
                 key={item.key}
                 item={item}
-                components={components}
                 depth={depth}
                 isSelected={isItemSelected(
                   item,
@@ -967,7 +1062,6 @@ export function ProjectBrowser({
                 key={label}
                 label={label}
                 items={groupItems}
-                components={components}
                 expanded={isGroupExpanded(groupBy, label, collapsed)}
                 onToggle={() => toggleGroup(label)}
                 selected={selected}
@@ -994,6 +1088,7 @@ export function ProjectBrowser({
         </>
       )}
     </div>
+    </BrowserLayoutContext.Provider>
     </GenusRowContext.Provider>
   );
 }
