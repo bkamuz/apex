@@ -6,8 +6,8 @@
  * Plan + 3D canvas colours mirror these in src/viewport/planStyle.ts and
  * src/theme/theme.ts (keep the two in sync when swapping).
  */
-:root {
-  /* bimpunk dark */
+:root[data-theme='dark'] {
+  /* Previous dark chrome — still selectable. */
   /*
    * Single app accent — swap these to retheme toolbar active, Settings nav,
    * focus rings, checkboxes, and the logo mask. Do not hardcode a second
@@ -64,7 +64,7 @@
   --warn: #f0c674; /* --warn */
   --orange: #f0a04b; /* --orange */
   --link: #8fc1ff; /* --link */
-  --font: ui-sans-serif, system-ui, "Segoe UI", sans-serif; /* :root font-family */
+  --font: "Golos Text", ui-sans-serif, system-ui, "Segoe UI", sans-serif;
 
   /*
    * View-cube idle faces — cool chrome surfaces only (no warm olive greys).
@@ -94,22 +94,24 @@
   --genus-sel-fill: rgba(143, 193, 255, 0.22);
 }
 
+:root,
 :root[data-theme='light'] {
-  /* bimpunk light */
-  --apex-accent: #2a303b;
+  /* Luch drawing sheet — light is the default. Ink, indigo accent, white floats. */
+  --apex-accent: #3a40b8;
   --apex-accent-fg: #ffffff;
-  --apex-accent-soft: #e2e6ed;
-  --chrome-bg: #ffffff; /* --panel */
-  --chrome-bg-doc: #eef0f3; /* --head-2 */
-  --chrome-bg-tabs: #eef0f3; /* --panel-2 */
-  --chrome-bg-tools: #ffffff; /* --panel */
-  --chrome-bg-hint: #f4f5f7; /* --bg */
-  --chrome-viewport: #f4f5f7; /* theme.ts scene */
-  --chrome-line: #d3d8e0; /* --line */
-  --chrome-border: #c9d0da; /* --chip-border */
-  --chrome-hover: #e3e7ed; /* --hover */
-  --chrome-muted: #5d6575; /* --muted */
-  --chrome-text: #1b1f27; /* --text */
+  --apex-accent-soft: #e7e8f8;
+  --chrome-bg: #ffffff;
+  --chrome-bg-doc: #f4f6f9;
+  --chrome-bg-tabs: #f4f6f9;
+  --chrome-bg-tools: #ffffff;
+  --chrome-bg-hint: #e9edf2;
+  --chrome-viewport: #e9edf2;
+  --chrome-line: #d5dbe4;
+  --chrome-border: #c9d1dc;
+  --chrome-hover: #eef1f6;
+  --chrome-muted: #5c6478;
+  --chrome-text: #14182b;
+  --font: "Golos Text", ui-sans-serif, system-ui, "Segoe UI", sans-serif;
   --chrome-active: var(--apex-accent);
   --chrome-active-border: var(--apex-accent);
   --chrome-active-fg: var(--apex-accent-fg);
@@ -123,17 +125,17 @@
   --chrome-scrollbar-hover: #b6bdc9; /* theme.ts cardBorder */
   --chrome-overlay: rgba(255, 255, 255, 0.9); /* --overlay */
   --chrome-overlay-strong: rgba(255, 255, 255, 0.96);
-  --chrome-surface: rgba(255, 255, 255, 0.72);
-  --chrome-surface-fg: #1b1f27;
+  --chrome-surface: rgba(255, 255, 255, 0.92);
+  --chrome-surface-fg: #14182b;
   --chrome-surface-line: rgba(27, 31, 39, 0.18);
   --chrome-sunken: #ffffff;
   --chrome-code: #ffffff;
   --chrome-error-bg: #fbe3e0; /* --notice-err */
   --chrome-error-border: #e2a9a2;
   --chrome-error-text: #c0392b; /* --danger */
-  --chrome-shadow: rgba(0, 0, 0, 0.16);
-  --chrome-brand-bg: #eef0f3;
-  --chrome-brand-text: #14171d; /* --logo-c */
+  --chrome-shadow: rgba(20, 24, 43, 0.14);
+  --chrome-brand-bg: #f4f6f9;
+  --chrome-brand-text: #14182b;
   --chrome-dirty: #9a6c00;
   --chrome-dirty-on-active: #fff3c4;
   --danger: #c0392b;
@@ -150,7 +152,7 @@
   --view-cube-face-back: var(--chrome-bg-doc); /* #eef0f3 */
   --view-cube-face-bottom: var(--chrome-border); /* #c9d0da */
   --view-cube-edge: var(--chrome-border);
-  --view-cube-label: var(--chrome-text); /* #1b1f27 */
+  --view-cube-label: var(--chrome-text); /* #14182b */
   --view-cube-label-halo: var(--chrome-overlay-strong);
 
   --genus-ref: #2f7fd6;
@@ -159,7 +161,7 @@
   --genus-solid: #5d6575;
   --genus-cut: #c46a10;
   --genus-nested: #7a4fd0;
-  --genus-sel: #1d5fb8;
+  --genus-sel: #3a40b8;
   --genus-solid-fill: #e3e7ed;
   --genus-glass-fill: rgba(120, 170, 220, 0.2);
   --genus-sel-fill: rgba(29, 95, 184, 0.14);

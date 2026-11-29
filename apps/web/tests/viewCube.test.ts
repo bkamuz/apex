@@ -45,7 +45,7 @@ test("view cube palettes exist for both themes with cool chrome faces", () => {
   // Fallbacks mirror palette.css chrome / --apex-accent (dark / light).
   assert.equal(VIEW_CUBE_THEMES.dark.faces.front, "#343b4a");
   assert.equal(VIEW_CUBE_THEMES.dark.hoverFill, "#d5d9e1");
-  assert.equal(VIEW_CUBE_THEMES.light.hoverFill, "#2a303b");
+  assert.equal(VIEW_CUBE_THEMES.light.hoverFill, "#3a40b8");
   assert.notEqual(
     VIEW_CUBE_THEMES.light.faces.front,
     VIEW_CUBE_THEMES.dark.faces.front,

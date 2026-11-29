@@ -231,6 +231,8 @@ uniform float uCutY;
 uniform float uCutFade;
 uniform vec4 uCutFill;
 uniform vec4 uSlabFill;
+uniform vec3 uSelectColor;
+uniform vec3 uHoverColor;
 uniform int uMeshLayer;
 uniform int uSlabPickCount;
 uniform float uSlabPicks[32];
@@ -315,10 +317,10 @@ void main(){
     // Pass 3 is a selection body wash only. Hover stays a ring (pass 2).
     if (uOutlinePass == 3) {
       if (!selected) discard;
-      outColor = vec4(0.98, 0.62, 0.20, 0.16);
+      outColor = vec4(uSelectColor, 0.16);
       return;
     }
-    vec3 col = selected ? vec3(0.98, 0.62, 0.20) : vec3(0.62, 0.84, 0.30);
+    vec3 col = selected ? uSelectColor : uHoverColor;
     outColor = vec4(col, 1.0);
     return;
   }
@@ -335,8 +337,8 @@ void main(){
   float hemi = abs(n.y) * 0.5 + 0.5;
   vec3 ambient = mix(uGroundColor, uSkyColor, hemi);
   float wrap = ndl * 0.65 + 0.35;
-  // Selection: warm orange. Hover does not tint the fill.
-  vec3 base = selected ? vec3(0.86, 0.52, 0.22) : vColor;
+  // Selection uses the theme stroke. Hover does not tint the fill.
+  vec3 base = selected ? uSelectColor : vColor;
   float alpha = uOpacity;
   if (uPlanMode != 0) {
     float above = vWorld.y - uCutY;
@@ -549,6 +551,8 @@ type MeshUniforms = {
   uMeshLayer: WebGLUniformLocation | null;
   uSlabPickCount: WebGLUniformLocation | null;
   uSlabPicks: WebGLUniformLocation | null;
+  uSelectColor: WebGLUniformLocation | null;
+  uHoverColor: WebGLUniformLocation | null;
   uOutlinePass: WebGLUniformLocation | null;
   uOutlinePx: WebGLUniformLocation | null;
   uResolution: WebGLUniformLocation | null;
@@ -613,6 +617,8 @@ function meshUniforms(gl: WebGL2RenderingContext, prog: WebGLProgram): MeshUnifo
     uMeshLayer: gl.getUniformLocation(prog, 'uMeshLayer'),
     uSlabPickCount: gl.getUniformLocation(prog, 'uSlabPickCount'),
     uSlabPicks: gl.getUniformLocation(prog, 'uSlabPicks'),
+    uSelectColor: gl.getUniformLocation(prog, 'uSelectColor'),
+    uHoverColor: gl.getUniformLocation(prog, 'uHoverColor'),
     uOutlinePass: gl.getUniformLocation(prog, 'uOutlinePass'),
     uOutlinePx: gl.getUniformLocation(prog, 'uOutlinePx'),
     uResolution: gl.getUniformLocation(prog, 'uResolution'),
@@ -2862,12 +2868,23 @@ export class ViewportRenderer {
     gl.uniform1fv(u.uSlabPicks, this.scratchSlabPicks);
   }
 
+  /** Theme stroke colours for selection and hover outlines. */
+  private applyMarkColors(): void {
+    const gl = this.gl;
+    const u = this.meshUniforms;
+    const select = this.ps.select;
+    const hover = this.ps.hover;
+    gl.uniform3f(u.uSelectColor, select[0], select[1], select[2]);
+    gl.uniform3f(u.uHoverColor, hover[0], hover[1], hover[2]);
+  }
+
   private drawMeshes(pickPass: boolean, occlusionPass = false): void {
     const gl = this.gl;
     if (this.indexCount === 0) return;
     const { viewProj } = this.cameraMatrices();
     const u = this.meshUniforms;
     gl.useProgram(this.meshProg);
+    this.applyMarkColors();
     gl.uniformMatrix4fv(u.uMVP, false, viewProj);
     gl.uniformMatrix4fv(u.uModel, false, MAT4_IDENTITY);
     gl.uniformMatrix3fv(u.uNormalMat, false, this.scratchNormalMat);
@@ -3016,6 +3033,7 @@ export class ViewportRenderer {
     gl.clear(gl.STENCIL_BUFFER_BIT);
 
     gl.useProgram(this.meshProg);
+    this.applyMarkColors();
     gl.uniformMatrix4fv(u.uMVP, false, viewProj);
     gl.uniformMatrix4fv(u.uModel, false, MAT4_IDENTITY);
     gl.uniformMatrix3fv(u.uNormalMat, false, this.scratchNormalMat);
@@ -3102,6 +3120,7 @@ export class ViewportRenderer {
     gl.depthMask(false);
     gl.enable(gl.DEPTH_TEST);
     gl.useProgram(this.meshProg);
+    this.applyMarkColors();
     gl.uniformMatrix4fv(u.uMVP, false, viewProj);
     gl.uniformMatrix4fv(u.uModel, false, MAT4_IDENTITY);
     gl.uniformMatrix3fv(u.uNormalMat, false, this.scratchNormalMat);
@@ -3428,16 +3447,16 @@ export class ViewportRenderer {
       true,
     );
     // Preview / edit / refs: solid where visible, dashed where behind opaque walls.
-    this.drawOccludedAxis(this.previewVao, this.previewCount, [0.95, 0.7, 0.3, 1], 3.0);
-    this.drawOccludedAxis(this.editLineVao, this.editLineCount, [0.95, 0.72, 0.28, 1], 3.0);
-    this.drawOccludedAxis(this.refLineVao, this.refLineCount, [0.35, 0.82, 0.95, 0.95], 2.5);
+    this.drawOccludedAxis(this.previewVao, this.previewCount, this.ps.preview, 3.0);
+    this.drawOccludedAxis(this.editLineVao, this.editLineCount, this.ps.preview, 3.0);
+    this.drawOccludedAxis(this.refLineVao, this.refLineCount, this.ps.reference, 2.5);
     // DXF underlay: muted slate, drawn under construction/grid annotations.
     const ua = this.underlayOpacity;
     if (plan) {
       this.drawLines(
         this.underlayLineVao,
         this.underlayLineCount,
-        [0.45, 0.55, 0.68, ua],
+        [this.ps.underlay[0], this.ps.underlay[1], this.ps.underlay[2], ua],
         1.2,
         { overlay: true },
       );
@@ -3445,7 +3464,7 @@ export class ViewportRenderer {
       this.drawOccludedAxis(
         this.underlayLineVao,
         this.underlayLineCount,
-        [0.45, 0.55, 0.68, ua * 0.85],
+        [this.ps.underlay[0], this.ps.underlay[1], this.ps.underlay[2], ua * 0.85],
         1.2,
       );
     }
@@ -3453,7 +3472,7 @@ export class ViewportRenderer {
     this.drawOccludedAxis(
       this.constructionLineVao,
       this.constructionLineCount,
-      [0.62, 0.72, 0.38, 0.95],
+      this.ps.construction,
       2.6,
     );
     if (plan) {
@@ -3464,21 +3483,21 @@ export class ViewportRenderer {
       });
     }
     // Section cut: amber line + dimmer fill hint.
-    this.drawOccludedAxis(this.sectionCutLineVao, this.sectionCutLineCount, [0.95, 0.58, 0.28, 0.98], 3.4);
-    this.drawOccludedAxis(this.sectionCutFillVao, this.sectionCutFillCount, [0.95, 0.58, 0.28, 0.45], 1.6);
+    this.drawOccludedAxis(this.sectionCutLineVao, this.sectionCutLineCount, [this.ps.section[0], this.ps.section[1], this.ps.section[2], 0.98], 3.4);
+    this.drawOccludedAxis(this.sectionCutFillVao, this.sectionCutFillCount, [this.ps.section[0], this.ps.section[1], this.ps.section[2], 0.45], 1.6);
     // Spaces: teal closed boundary — a plan concept, so not drawn in 3D.
     if (plan) {
       this.drawLines(this.spaceLineVao, this.spaceLineCount, this.ps.space, 1.0, {
         overlay: true,
       });
-      this.drawLines(this.viewAnnotationLineVao, this.viewAnnotationLineCount, [0.98, 0.82, 0.35, 0.98], 2.6, {
+      this.drawLines(this.viewAnnotationLineVao, this.viewAnnotationLineCount, this.ps.annotation, 2.6, {
         overlay: true,
       });
     } else {
       this.drawOccludedAxis(
         this.viewAnnotationLineVao,
         this.viewAnnotationLineCount,
-        [0.98, 0.82, 0.35, 0.98],
+        this.ps.annotation,
         2.6,
       );
     }

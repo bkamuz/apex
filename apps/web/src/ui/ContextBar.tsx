@@ -84,7 +84,7 @@ export function ContextBar({
   const isWall = component?.id === 'apex.wall';
 
   return (
-    <div className={`context-bar${notice ? ' context-bar--notice' : ''}`} data-testid="context-bar">
+    <div className={`context-bar context-bar--float${notice ? ' context-bar--notice' : ''}`} data-testid="context-bar">
       <span className="ctx-tool">
         <ToolIconGlyph icon={tool.icon} size={16} />
         <b>{toolDisplayLabel(tool)}</b>

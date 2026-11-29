@@ -31,9 +31,9 @@ export function loadThemePreference(
 ): ThemePreference {
   try {
     const v = storage?.getItem(THEME_STORAGE_KEY);
-    return v === "light" || v === "dark" || v === "system" ? v : "system";
+    return v === "light" || v === "dark" || v === "system" ? v : "light";
   } catch {
-    return "system";
+    return "light";
   }
 }
 
@@ -72,12 +72,12 @@ export const VIEWPORT_THEMES: Record<ResolvedTheme, ViewportTheme> = {
     ground: [0.28, 0.3, 0.34],
   },
   light: {
-    clear: [0xf4 / 255, 0xf5 / 255, 0xf7 / 255], // bimpunk scene
-    grid: [0.55, 0.55, 0.53, 0.4],
-    edge: [0.12, 0.12, 0.12, 1],
-    contour: [0.45, 0.47, 0.5, 0.5],
-    activeContour: [0.3, 0.42, 0.55, 0.8],
-    gridAxis: [0.36, 0.37, 0.39, 0.95],
+    clear: [0xe9 / 255, 0xed / 255, 0xf2 / 255],
+    grid: [0.36, 0.4, 0.48, 0.5],
+    edge: [0.08, 0.09, 0.12, 1],
+    contour: [0.32, 0.35, 0.4, 0.6],
+    activeContour: [0.16, 0.18, 0.24, 0.88],
+    gridAxis: [0.26, 0.28, 0.36, 0.95],
     // Neutral (not cool) lighting so walls read grey, not blue.
     sky: [0.96, 0.96, 0.95],
     ground: [0.42, 0.42, 0.41],
@@ -138,7 +138,7 @@ export const VIEW_CUBE_THEMES: Record<ResolvedTheme, ViewCubeTheme> = {
     edge: "#c9d0da", // --chrome-border
     label: "#1b1f27", // --chrome-text
     labelHalo: "rgba(255,255,255,0.96)", // --chrome-overlay-strong
-    hoverFill: "#2a303b", // --apex-accent
+    hoverFill: "#3a40b8", // --apex-accent
     hoverEdge: "#14171d",
     hoverLabel: "#ffffff", // --apex-accent-fg
   },

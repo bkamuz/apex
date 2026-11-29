@@ -10,7 +10,7 @@
     <script>
       // Apply the saved/system theme before React mounts (no dark flash).
       (function () {
-        var pref = 'system';
+        var pref = 'light';
         try {
           var v = localStorage.getItem('apex.theme');
           if (v === 'light' || v === 'dark' || v === 'system') pref = v;
@@ -26,8 +26,8 @@
       })();
     </script>
     <style>
-      html { background: #171a21; }
-      html[data-theme='light'] { background: #f4f5f7; }
+      html { background: #e9edf2; }
+      html[data-theme='dark'] { background: #171a21; }
     </style>
     <link rel="icon" href="%BASE_URL%favicon.svg" type="image/svg+xml" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />

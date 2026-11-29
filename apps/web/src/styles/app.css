@@ -1,6 +1,6 @@
 :root {
-  /* Theme tokens. Dark is the default; Light overrides below. Viewport/plan
-     colours mirror these in src/theme/theme.ts + src/viewport/planStyle.ts. */
+  /* Shared shell tokens. Light is the default palette (palette.css); Dark
+     overrides colour-scheme below. Viewport colours mirror theme.ts + planStyle.ts. */
   /* Industrial flat chrome (Option C) — shared shell tokens. */
   /* Viewport clear matches shell hint so the canvas is not a cool gray island. */
   --chrome-radius: 4px;
@@ -39,7 +39,7 @@
   --sp-5: 24px;
   --fs-xs: 11px;
   --fs-s: 12px;
-  --fs-m: 13px;
+  --fs-m: 14px;
   --fs-l: 15px;
   --icon-s: 16px;
   --icon-m: 20px;
@@ -53,12 +53,17 @@
   --sheet-focus: #4f8ff7;
   --sheet-selected: #3b7cf0;
 
+  color-scheme: light;
+}
+
+:root[data-theme='dark'] {
   color-scheme: dark;
 }
 
-/* Light theme — same --apex-accent family, light chrome; AA contrast for text. */
-:root[data-theme='light'] {
-  --grid-axis-fill: #f7f7f5;
+/* Light sheet — grid bubbles and provenance on #e9edf2. */
+:root[data-theme='light'],
+:root:not([data-theme='dark']) {
+  --grid-axis-fill: #e9edf2;
   --grid-axis-stroke: #4a4c50;
   --grid-axis-text: #111;
   --space-label-bg: rgba(247, 247, 245, 0.9);
@@ -257,6 +262,9 @@ input[type="radio"] {
   flex-direction: column;
   gap: 0;
   padding: 0;
+  height: 32px;
+  min-height: 32px;
+  max-height: 32px;
   border-bottom: 1px solid var(--chrome-line);
   background: var(--chrome-bg);
 }
@@ -264,10 +272,10 @@ input[type="radio"] {
 .topbar-doc {
   display: flex;
   align-items: stretch;
-  min-height: 28px;
+  height: 32px;
+  min-height: 32px;
   width: 100%;
   background: var(--chrome-bg-doc);
-  border-bottom: 1px solid var(--chrome-line);
 }
 
 .brand {
@@ -1778,8 +1786,8 @@ input[type="radio"] {
 /* CAD view cube — WebGL textured faces float over the viewport (no plate). */
 .view-cube {
   position: absolute;
-  top: 10px;
-  right: 14px;
+  top: 12px;
+  right: 116px;
   z-index: 6;
   width: 128px;
   height: 128px;
@@ -2001,9 +2009,21 @@ input[type="radio"] {
 
   .view-cube {
     top: 6px;
-    right: 8px;
+    right: 108px;
     width: 96px;
     height: 96px;
+  }
+
+  .context-bar--float {
+    right: 88px;
+  }
+
+  .tool-panel-rail {
+    width: 72px;
+  }
+
+  .tool-type-label {
+    display: none;
   }
 
   .view-cube canvas {
@@ -2896,7 +2916,7 @@ input.is-invalid { border-color: var(--danger) !important; outline: 1px solid va
 }
 .view-pill {
   position: absolute;
-  top: var(--sp-2);
+  top: 86px;
   left: 50%;
   transform: translateX(-50%);
   z-index: 5;
@@ -2936,6 +2956,262 @@ input.is-invalid { border-color: var(--danger) !important; outline: 1px solid va
   height: 16px;
   background: var(--chrome-surface-line);
   margin: 0 2px;
+}
+
+/* Floating geometric tool panel — right edge of the viewport, left of the inspector. */
+.tool-panel {
+  position: absolute;
+  z-index: 8;
+  /* 12px below the view-tab strip, so Save / Export stay clickable. */
+  top: 42px;
+  right: 12px;
+  display: flex;
+  flex-direction: row;
+  align-items: flex-start;
+  max-height: calc(100% - 24px);
+  pointer-events: none;
+}
+
+.tool-panel-rail,
+.tool-flyout,
+.tool-flyout-extra {
+  pointer-events: auto;
+}
+
+.tool-panel-rail {
+  width: 92px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px;
+  background: var(--chrome-bg);
+  color: var(--chrome-text);
+  border-radius: 10px;
+  box-shadow: 0 10px 28px var(--chrome-shadow), 0 0 0 1px var(--chrome-line);
+  overflow: auto;
+  max-height: calc(100vh - 80px);
+}
+
+.tool-panel.is-collapsed .tool-panel-rail {
+  width: auto;
+  padding: 4px;
+}
+
+.tool-type-btn,
+.tool-panel-collapse {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  width: 100%;
+  min-height: 52px;
+  padding: 6px 4px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--chrome-text);
+  font-size: 11px;
+  line-height: 1.15;
+  text-align: center;
+}
+
+.tool-panel-collapse {
+  min-height: 28px;
+  font-size: 14px;
+  color: var(--chrome-muted);
+}
+
+.tool-type-btn:hover:not(.is-open):not(.is-active),
+.tool-panel-collapse:hover {
+  background: var(--chrome-hover);
+}
+
+.tool-type-btn.is-open,
+.tool-type-btn.is-active {
+  background: var(--apex-accent);
+  color: var(--apex-accent-fg);
+}
+
+.tool-type-btn.is-remembered:not(.is-open):not(.is-active) {
+  box-shadow: inset 0 0 0 1px var(--apex-accent-soft);
+}
+
+.tool-type-btn--modify {
+  margin-top: 4px;
+  box-shadow: inset 0 1px 0 var(--chrome-line);
+}
+
+.tool-type-btn--modify.is-open,
+.tool-type-btn--modify.is-active {
+  box-shadow: none;
+}
+
+.tool-type-label {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  max-width: 100%;
+}
+
+.tool-flyout {
+  width: 248px;
+  margin-right: 8px;
+  padding: 6px;
+  background: var(--chrome-bg);
+  color: var(--chrome-text);
+  border-radius: 10px;
+  box-shadow: 0 10px 28px var(--chrome-shadow), 0 0 0 1px var(--chrome-line);
+  overflow: auto;
+  max-height: calc(100vh - 80px);
+}
+
+.tool-flyout-discipline {
+  padding: 8px 8px 4px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--chrome-muted);
+}
+
+.tool-flyout-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 32px;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--chrome-text);
+  font-size: 14px;
+  text-align: left;
+}
+
+.tool-flyout-item:hover:not(.active) {
+  background: var(--chrome-hover);
+}
+
+.tool-flyout-item.active {
+  background: var(--apex-accent);
+  color: var(--apex-accent-fg);
+}
+
+.tool-flyout-label {
+  flex: 1;
+  min-width: 0;
+}
+
+.tool-flyout-key {
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--chrome-muted);
+  border: 1px solid var(--chrome-line);
+  border-radius: 4px;
+  padding: 0 4px;
+}
+
+.tool-flyout-item.active .tool-flyout-key {
+  color: var(--apex-accent-fg);
+  border-color: transparent;
+}
+
+.tool-flyout-extra {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-top: 4px;
+  margin-top: 4px;
+  border-top: 1px solid var(--chrome-line);
+}
+
+.tool-flyout-extra button {
+  width: 100%;
+  text-align: left;
+  border: 0;
+  background: transparent;
+  border-radius: 8px;
+  min-height: 28px;
+  font-size: 13px;
+}
+
+/* Attach actions stack in the Modify flyout. The old ribbon row clipped them. */
+.tool-flyout-attach {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 2px;
+  width: 100%;
+}
+
+.tool-flyout-attach button {
+  height: auto;
+  max-height: none;
+  padding: 6px 8px;
+  white-space: normal;
+  flex-shrink: 0;
+}
+
+.tool-flyout-attach button:hover {
+  background: var(--chrome-hover);
+}
+
+.tool-flyout-attach button.active {
+  background: var(--apex-accent);
+  color: var(--apex-accent-fg);
+}
+
+.context-bar--float {
+  position: absolute;
+  z-index: 6;
+  top: 42px;
+  left: 12px;
+  /* Stop at the tool rail so the hint can ellipsize instead of growing the bar. */
+  right: 116px;
+  width: auto;
+  max-width: none;
+  min-height: 32px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--chrome-bg);
+  box-shadow: 0 8px 24px var(--chrome-shadow), 0 0 0 1px var(--chrome-line);
+}
+
+@media (max-width: 640px) {
+  .context-bar--float {
+    right: 88px;
+    max-width: none;
+  }
+
+  .tool-panel {
+    top: 40px;
+  }
+}
+
+.palette-open-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 10px;
+  border: 0;
+  border-left: 1px solid var(--chrome-line);
+  border-radius: 0;
+  background: transparent;
+  color: var(--chrome-text);
+  font-size: 12px;
+}
+
+.palette-open-btn kbd {
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--chrome-muted);
+  border: 1px solid var(--chrome-line);
+  border-radius: 4px;
+  padding: 0 4px;
 }
 
 /* ---- Ribbon (variant A): labelled panels, big icon-over-label buttons ---- */
@@ -3116,6 +3392,13 @@ input.is-invalid { border-color: var(--danger) !important; outline: 1px solid va
   color: var(--text);
   white-space: nowrap;
   overflow: hidden;
+}
+
+/* Floating bar: keep every control reachable when the column is narrow. */
+.context-bar.context-bar--float {
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: thin;
 }
 
 .context-bar .ctx-tool {
@@ -3313,6 +3596,12 @@ input.is-invalid { border-color: var(--danger) !important; outline: 1px solid va
   flex-shrink: 0;
 }
 
+.context-bar .ctx-modes,
+.context-bar .ctx-tool,
+.context-bar [data-testid='ctx-genus-species'] {
+  flex-shrink: 0;
+}
+
 /* ---- Ctrl+K command palette ---- */
 .palette-backdrop {
   position: fixed;
@@ -3433,8 +3722,8 @@ input.is-invalid { border-color: var(--danger) !important; outline: 1px solid va
   }
 }
 
-/* Context bar at narrow widths: keep values, drop captions and key hints. */
-@media (max-width: 900px) {
+/* Context bar on laptop widths: keep the controls, drop captions and key hints. */
+@media (max-width: 1400px) {
   .context-bar .ctx-keys,
   .context-bar .ctx-item:not([data-testid='ctx-chain']) .ctx-k,
   .context-bar .ctx-item[data-ctx='align'] {

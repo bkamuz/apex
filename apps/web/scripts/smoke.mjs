@@ -66,15 +66,105 @@ async function placeWallLine(nx1, ny1, nx2, ny2) {
   await page.waitForTimeout(120);
 }
 
+/** English tool label → geometric type on the floating panel. */
+const TOOL_TYPE = {
+  Select: 'select',
+  Wall: 'linear',
+  Beam: 'linear',
+  Stair: 'linear',
+  Pipe: 'linear',
+  Duct: 'linear',
+  'Cable tray': 'linear',
+  Column: 'point',
+  Door: 'point',
+  Window: 'point',
+  Gate: 'point',
+  Furniture: 'point',
+  Custom: 'point',
+  Slab: 'area',
+  Roof: 'area',
+  'Slab opening': 'area',
+  Space: 'area',
+  'By walls': 'area',
+  Level: 'grids',
+  Point: 'grids',
+  Plane: 'grids',
+  'Construction line': 'grids',
+  Grid: 'grids',
+  Section: 'grids',
+  Dimension: 'annotation',
+  Text: 'annotation',
+  Move: 'modify',
+  Copy: 'modify',
+  Parent: 'modify',
+  'No parent': 'modify',
+  Boolean: 'modify',
+};
+
+/** English tool label → command id (`data-testid="tool-${id}"`). */
+const TOOL_ID = {
+  Select: 'select',
+  Wall: 'place:apex.wall',
+  Beam: 'place:apex.beam',
+  Stair: 'place:apex.stair',
+  Pipe: 'place:apex.pipe',
+  Duct: 'place:apex.duct',
+  'Cable tray': 'place:apex.cable_tray',
+  Column: 'place:apex.column',
+  Door: 'place:apex.door',
+  Window: 'place:apex.window',
+  Gate: 'place:apex.gate',
+  Furniture: 'place:category:furniture',
+  Custom: 'place:category:custom',
+  Slab: 'place:apex.slab',
+  Roof: 'place:apex.roof',
+  'Slab opening': 'place:apex.slab_opening',
+  Space: 'space',
+  'By walls': 'detect-rooms',
+  Level: 'level',
+  Point: 'ref-point',
+  Plane: 'ref-plane',
+  'Construction line': 'construction-line',
+  Grid: 'grid-axis',
+  Section: 'section-cut',
+  Dimension: 'apex.dimension',
+  Text: 'apex.text_note',
+  Move: 'apex.move',
+  Copy: 'apex.copy',
+  Parent: 'apex.parent',
+  'No parent': 'apex.detach',
+  Boolean: 'apex.booleanTool',
+};
+
+async function openType(id) {
+  const fly = page.getByTestId('tool-flyout');
+  const open = (await fly.count()) > 0 ? await fly.getAttribute('data-type') : null;
+  if (open === id) return;
+  await page.getByTestId(`tool-type-${id}`).click();
+  await page.waitForSelector(`[data-testid="tool-flyout"][data-type="${id}"]`);
+}
+
+async function closeFlyout() {
+  const fly = page.getByTestId('tool-flyout');
+  if ((await fly.count()) === 0) return;
+  const type = await fly.getAttribute('data-type');
+  if (type) await page.getByTestId(`tool-type-${type}`).click();
+  await page.waitForTimeout(40);
+}
+
 async function useTool(name) {
-  const btn = page.getByRole('button', { name, exact: true });
-  if ((await btn.count()) === 0 || !(await btn.first().isVisible())) {
-    for (const tab of await page.locator('.tools-tab').all()) {
-      await tab.click();
-      await page.waitForTimeout(50);
-      if ((await btn.count()) > 0 && (await btn.first().isVisible())) break;
+  const type = TOOL_TYPE[name];
+  const id = TOOL_ID[name];
+  if (type && id) {
+    const typeBtn = page.getByTestId(`tool-type-${type}`);
+    if ((await typeBtn.count()) > 0) {
+      await openType(type);
+      await page.locator(`[data-testid="tool-flyout"][data-type="${type}"]`).getByTestId(`tool-${id}`).click();
+      await page.waitForTimeout(120);
+      return;
     }
   }
+  const btn = page.getByRole('button', { name, exact: true });
   if ((await btn.count()) > 0 && (await btn.first().isVisible())) {
     await btn.first().click();
   } else {
@@ -97,81 +187,106 @@ async function isNamedItemSelected(kind, name) {
 }
 
 const elementCount = () => page.locator('[data-kind="instance"]').count();
-const toolbarNames = () =>
-  page.locator('.tools button, .context-bar button').evaluateAll((els) => els.map((e) => e.textContent.trim()));
+const contextNames = () =>
+  page.locator('.context-bar button').evaluateAll((els) => els.map((e) => (e.getAttribute('aria-label') || e.textContent || '').trim()));
+
+const PANEL_TYPES = ['select', 'linear', 'point', 'area', 'grids', 'annotation', 'modify'];
+
+async function flyoutLabels() {
+  return page.locator('[data-testid="tool-flyout"] button').evaluateAll((els) =>
+    els.map((e) => (e.getAttribute('aria-label') || e.textContent || '').trim()),
+  );
+}
+
+/** Every tool currently offered on the panel (opens each type flyout). */
+async function panelNames() {
+  const names = [];
+  for (const id of PANEL_TYPES) {
+    if ((await page.getByTestId(`tool-type-${id}`).count()) === 0) continue;
+    await openType(id);
+    names.push(...(await flyoutLabels()));
+  }
+  await closeFlyout();
+  return names;
+}
 
 async function toolbarHasTool(name) {
-  for (const tab of await page.locator('.tools-tab').all()) {
-    await tab.click();
-    await page.waitForTimeout(50);
-    if ((await toolbarNames()).includes(name)) return true;
-  }
-  return false;
+  const names = await panelNames();
+  return names.includes(name);
 }
 
-// --- 1. Ribbon grouped by task; selection commands only with a selection ---
-console.log('\n[1] ribbon by task, one tool per type');
-const archTab = page.getByTestId('tools-tab-apex.architecture');
-const engineeringTab = page.getByTestId('tools-tab-apex.engineering');
-const annotateTab = page.getByTestId('tools-tab-apex.annotate');
-const viewTab = page.getByTestId('tools-tab-apex.view');
-const spacesTab = archTab;
-for (const [tab, label] of [
-  [archTab, 'Architecture'],
-  [engineeringTab, 'Engineering'],
-  [annotateTab, 'Annotate'],
-  [viewTab, 'View'],
+// --- 1. Geometric types; selection commands only with a selection ---
+console.log('\n[1] floating tool panel by geometric type');
+check('ribbon is gone', (await page.locator('.tools-tabs, .tools-bar').count()) === 0);
+check('tool panel is floating over the viewport', (await page.getByTestId('tool-panel').count()) === 1);
+for (const [id, label] of [
+  ['select', 'Select'],
+  ['linear', 'Linear'],
+  ['point', 'Point'],
+  ['area', 'Area'],
+  ['grids', 'Grids & levels'],
+  ['annotation', 'Annotation'],
 ]) {
-  check(`${label} tab exists`, (await tab.count()) === 1);
-  check(`${label} tab label`, ((await tab.textContent()) ?? '').trim() === label);
+  const btn = page.getByTestId(`tool-type-${id}`);
+  check(`${label} type exists`, (await btn.count()) === 1);
+  check(`${label} type label`, ((await btn.getAttribute('aria-label')) ?? '').trim() === label);
 }
-for (const gone of ['basics', 'building', 'spaces']) {
-  check(`old ${gone} tab is gone`, (await page.getByTestId(`tools-tab-apex.${gone}`).count()) === 0);
-}
+check('modify hidden without a selection', (await page.getByTestId('tool-type-modify').count()) === 0);
 
-await archTab.click();
-await page.waitForTimeout(80);
-const buildingTools = await toolbarNames();
-console.log('  architecture ribbon:', buildingTools.join(' | '));
-check('tab label is not a tool button', !buildingTools.includes('Architecture'));
-for (const expected of [
-  'Select', 'Wall', 'Column', 'Beam', 'Slab', 'Door', 'Window', 'Slab opening', 'Stair', 'Roof',
-  'Space', 'By walls', 'Level', 'Point', 'Plane', 'Construction line', 'Grid',
-]) {
-  check(`"${expected}" on Architecture tab`, buildingTools.includes(expected));
+await openType('linear');
+const linearTools = await flyoutLabels();
+console.log('  linear:', linearTools.join(' | '));
+for (const expected of ['Wall', 'Beam', 'Stair', 'Pipe', 'Duct', 'Cable tray']) {
+  check(`"${expected}" on Linear`, linearTools.includes(expected));
 }
-check('Pitched roof is a Roof genus, not a ribbon button', !buildingTools.includes('Pitched roof'));
-for (const id of ['select', 'build', 'rooms', 'datums']) {
-  check(`ribbon group ${id} is labelled`, ((await page.getByTestId(`ribbon-group-${id}`).textContent()) ?? '').length > 0);
+check('linear groups building and engineering', (await page.getByTestId('tool-group-linear-apex.building').count()) === 1 && (await page.getByTestId('tool-group-linear-apex.engineering').count()) === 1);
+const buildingLinear = await page.getByTestId('tool-group-linear-apex.building').locator('button').evaluateAll((els) => els.map((e) => e.getAttribute('aria-label')));
+check('Pipe is in Engineering, not Building', !buildingLinear.includes('Pipe') && linearTools.includes('Pipe'));
+check('Pitched roof is a Roof genus, not its own button', !linearTools.includes('Pitched roof'));
+
+await openType('point');
+const pointTools = await flyoutLabels();
+console.log('  point:', pointTools.join(' | '));
+for (const expected of ['Column', 'Door', 'Window', 'Gate']) {
+  check(`"${expected}" on Point`, pointTools.includes(expected));
 }
+check('legacy fence is not on the panel', !pointTools.includes('Fence') && !linearTools.includes('Fence'));
+
+await openType('area');
+const areaTools = await flyoutLabels();
+console.log('  area:', areaTools.join(' | '));
+for (const expected of ['Slab', 'Roof', 'Slab opening', 'Space', 'By walls']) {
+  check(`"${expected}" on Area`, areaTools.includes(expected));
+}
+check('Pitched roof is not an Area button', !areaTools.includes('Pitched roof'));
+
+await openType('grids');
+const gridTools = await flyoutLabels();
+console.log('  grids:', gridTools.join(' | '));
+for (const expected of ['Level', 'Point', 'Plane', 'Construction line', 'Grid', 'Section']) {
+  check(`"${expected}" on Grids & levels`, gridTools.includes(expected));
+}
+check('one point tool', gridTools.filter((name) => name === 'Point').length === 1);
+
+await openType('annotation');
+const noteTools = await flyoutLabels();
+for (const expected of ['Dimension', 'Text']) {
+  check(`"${expected}" on Annotation`, noteTools.includes(expected));
+}
+await page.keyboard.press('Escape');
+await page.waitForTimeout(40);
+check('Esc closes the flyout', (await page.getByTestId('tool-flyout').count()) === 0);
+
+const offered = [...linearTools, ...pointTools, ...areaTools, ...gridTools, ...noteTools];
 for (const absent of ['Move', 'Copy', 'Parent', 'No parent', 'Boolean']) {
-  check(`"${absent}" hidden without a selection`, !buildingTools.includes(absent));
+  check(`"${absent}" hidden without a selection`, !offered.includes(absent));
 }
-check('Pipe is not on Architecture tab', !buildingTools.includes('Pipe'));
-check('Section is not on Architecture tab', !buildingTools.includes('Section'));
-
-await engineeringTab.click();
-await page.waitForTimeout(80);
-const engineeringTools = await toolbarNames();
-console.log('  engineering ribbon:', engineeringTools.join(' | '));
-for (const expected of ['Pipe', 'Duct', 'Cable tray']) {
-  check(`"${expected}" on Engineering tab`, engineeringTools.includes(expected));
-}
-check('Select is not repeated on Engineering', !engineeringTools.includes('Select'));
-check('Wall is not on Engineering tab', !engineeringTools.includes('Wall'));
-
-await viewTab.click();
-await page.waitForTimeout(80);
-const viewTools = await toolbarNames();
-console.log('  view ribbon:', viewTools.join(' | '));
-check('"Section" on View tab', viewTools.includes('Section'));
-check('Thin lines on View tab', (await page.getByTestId('ribbon-thin-lines').count()) === 1);
-check('one point tool', buildingTools.filter((name) => name === 'Point').length === 1);
-
+check('Thin lines stay on the status bar', (await page.getByTestId('toggle-thin-lines-status').count()) === 1);
+check('View pill kept', (await page.getByTestId('view-controls').count()) === 1);
 check('IFC export button exists', (await page.getByTestId('export-apex.ifc').count()) === 1);
-check('arc wall is not a second tool', !buildingTools.includes('Arc wall'));
-check('round is not a second column tool', !buildingTools.includes('Round column'));
-check('draw modes hide until Wall is active', !buildingTools.includes('Line') && !buildingTools.includes('Arc'));
+check('arc wall is not a second tool', !offered.includes('Arc wall'));
+check('round is not a second column tool', !offered.includes('Round column'));
+check('draw modes hide until Wall is active', !offered.includes('Line') && !offered.includes('Arc'));
 
 console.log('\n[1b] command palette and two-letter shortcuts');
 await page.keyboard.press('Control+k');
@@ -207,7 +322,7 @@ check('pipe placement undone for clean slate', (await elementCount()) === before
 // --- 2. Place a room with the two-point Wall / Line gesture ----------------
 console.log('\n[2] wall placement (line mode)');
 await useTool('Wall');
-const wallModes = await toolbarNames();
+const wallModes = await contextNames();
 console.log('  wall toolbar:', wallModes.join(' | '));
 check('Line mode is available', wallModes.includes('Line'));
 check('Arc mode is available', wallModes.includes('Arc'));
@@ -348,7 +463,7 @@ check('section cut created', (await cutCount()) >= 1);
 check('section cut auto-selected', await isTreeItemSelected('section_cut', 0));
 
 console.log('\n[3d2] Properties clears when switching create tools');
-await spacesTab.click();
+await openType('area');
 await page.waitForTimeout(80);
 await useTool('By walls');
 await page.waitForTimeout(200);
@@ -364,15 +479,13 @@ check(
 );
 await page.screenshot({ path: `${OUT}/apex-inspector-clears-on-tool-change.png`, fullPage: true });
 
-await page.getByTestId('tools-tab-apex.architecture').click();
-await page.waitForTimeout(80);
 check('model tab lists lines/cuts', (await clineCount()) + (await cutCount()) >= 2);
 
-// --- 3e. Spaces tab + closed polyline space --------------------------------
+// --- 3e. Spaces: closed polyline space (Area type) --------------------------
 console.log('\n[3e] Spaces: place closed space');
-await spacesTab.click();
+await openType('area');
 await page.waitForTimeout(80);
-const spacesTools = await toolbarNames();
+const spacesTools = await flyoutLabels();
 console.log('  spaces toolbar:', spacesTools.join(' | '));
 check('"Space" on Spaces tab', spacesTools.includes('Space'));
 check('"By walls" on Spaces tab', spacesTools.includes('By walls'));
@@ -583,7 +696,10 @@ check(
 
 await page.keyboard.press('m');
 await page.waitForTimeout(120);
-check('M hotkey activates Move', (await page.getByRole('button', { name: 'Move', exact: true }).getAttribute('class'))?.includes('active'));
+check(
+  'M hotkey activates Move',
+  ((await page.getByTestId('context-bar').textContent()) ?? '').includes('Move'),
+);
 await page.keyboard.press('Escape');
 await page.waitForTimeout(120);
 
@@ -705,9 +821,9 @@ const sdkError = await page.evaluate(() => {
 check('defineComponent accepted', sdkError === null, sdkError ?? '');
 
 await page.waitForTimeout(400);
-const toolsAfter = await toolbarNames();
+const toolsAfter = await panelNames();
 check('a tool appeared for it with no app code', toolsAfter.includes('Furniture'));
-check('planter genus is not its own ribbon button', !toolsAfter.includes('Planter'));
+check('planter genus is not its own button', !toolsAfter.includes('Planter'));
 
 await useTool('Furniture');
 await clickCanvas(0.45, 0.58);
@@ -749,7 +865,7 @@ const rejected = await page.evaluate(() => {
 check('an invalid definition is refused at registration', rejected !== null, 'it was accepted');
 check(
   'no tool was added for the rejected component',
-  !(await toolbarNames()).includes('Broken'),
+  !(await panelNames()).includes('Broken'),
 );
 
 // Descriptors are mandatory for components and tools.
@@ -907,7 +1023,7 @@ await page.waitForFunction(() => !document.querySelector('[data-testid="genus-di
 await page.getByTestId('genus-exit').click();
 await page.waitForFunction(() => !document.querySelector('[data-testid="genus-editor"]'));
 check('Smoke box tool on toolbar', await toolbarHasTool('Custom'));
-check('smoke box genus is not its own ribbon button', !(await toolbarNames()).includes('Smoke box'));
+check('smoke box genus is not its own button', !(await panelNames()).includes('Smoke box'));
 await page.getByTestId('browser-tab-model').click();
 const beforeSmokeBox = await elementCount();
 await useTool('Custom');
@@ -931,12 +1047,12 @@ await page.waitForFunction(() => !document.querySelector('[data-testid="genus-ed
 await page.screenshot({ path: `${OUT}/apex-08-component-editor.png`, fullPage: true });
 
 // A derived window genus stays under the Window button.
-console.log('\n[10b] derived window genus does not grow the ribbon');
+console.log('\n[10b] derived window genus does not grow the panel');
 await page.getByTestId('browser-tab-genera').click();
-await archTab.click();
+await openType('point');
 await page.waitForTimeout(80);
-const buildButtons = () => page.locator('[data-testid="ribbon-group-build"] button.rb-btn--big').count();
-const ribbonBeforeDerive = await buildButtons();
+const pointButtons = () => page.locator('[data-testid="tool-flyout"][data-type="point"] [data-testid^="tool-"]').count();
+const ribbonBeforeDerive = await pointButtons();
 await page.locator('[data-kind="component_def"][data-id="apex.window"]').click();
 await page.getByTestId('browser-genus-derive').click();
 await page.waitForSelector('[data-testid="genus-editor"]');
@@ -949,15 +1065,15 @@ await page.getByTestId('genus-save').click();
 await page.waitForFunction(() => !document.querySelector('[data-testid="genus-dirty"]'));
 await page.getByTestId('genus-exit').click();
 await page.waitForFunction(() => !document.querySelector('[data-testid="genus-editor"]'));
-await archTab.click();
+await openType('point');
 await page.waitForTimeout(80);
-const ribbonAfterDerive = await buildButtons();
+const ribbonAfterDerive = await pointButtons();
 check(
-  'derived window does not add a ribbon button',
+  'derived window does not add a panel button',
   ribbonBeforeDerive === ribbonAfterDerive,
   `${ribbonBeforeDerive} -> ${ribbonAfterDerive}`,
 );
-check('no Window (copy) ribbon button', !(await toolbarNames()).includes('Window (copy)'));
+check('no Window (copy) button', !(await flyoutLabels()).includes('Window (copy)'));
 await useTool('Window');
 await page.getByTestId('category-type-button').click();
 await page.waitForSelector('[data-testid="category-type-panel"]');
@@ -1056,9 +1172,7 @@ check('detach clears parent_id', parentRoundTrip.ok && parentRoundTrip.detached)
 await useTool('No parent');
 check(
   'No parent tool activates',
-  (await page.getByRole('button', { name: 'No parent', exact: true }).getAttribute('class'))?.includes(
-    'active',
-  ),
+  ((await page.getByTestId('context-bar').textContent()) ?? '').includes('No parent'),
 );
 
 const badge = await page.getByTestId('statusbar').textContent();
@@ -1637,7 +1751,7 @@ console.log('\n[18] genus preview, file and library');
   check('deleted from my library', (await page.getByTestId('genus-library-empty').count()) === 1);
 }
 
-// Mobile: the ribbon tool strip scrolls sideways by touch.
+// Mobile: the tool panel stays inside the phone and does not widen the page.
 {
   const mctx = await browser.newContext({ ...devices['iPhone 13'], viewport: { width: 390, height: 780 } });
   const mp = await mctx.newPage();
@@ -1648,23 +1762,18 @@ console.log('\n[18] genus preview, file and library');
     localStorage.setItem('apex.gettingStarted.dismissed', '1');
   });
   await mp.goto(BASE, { waitUntil: 'load', timeout: 90000 });
-  await mp.waitForSelector('.tools button', { timeout: 90000 });
-  const dims = await mp.evaluate(() => {
-    const t = document.querySelector('.tools');
-    return { sw: t.scrollWidth, cw: t.clientWidth, doc: document.documentElement.scrollWidth };
-  });
-  check('mobile ribbon overflows and page does not', dims.sw > dims.cw && dims.doc <= 390);
-  const cdp = await mctx.newCDPSession(mp);
-  const tb = await mp.locator('.tools').boundingBox();
-  const y = tb.y + tb.height / 2;
-  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: 340, y }] });
-  for (let i = 1; i <= 10; i++) {
-    await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: 340 - 28 * i, y }] });
-    await mp.waitForTimeout(16);
-  }
-  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-  await mp.waitForTimeout(400);
-  check('mobile ribbon scrolls on swipe', (await mp.evaluate(() => document.querySelector('.tools').scrollLeft)) > 0);
+  await mp.waitForSelector('[data-testid="tool-panel"]', { timeout: 90000 });
+  const dims = await mp.evaluate(() => ({ doc: document.documentElement.scrollWidth }));
+  check('mobile page does not scroll sideways', dims.doc <= 390);
+  await mp.getByTestId('tool-type-linear').click();
+  await mp.waitForSelector('[data-testid="tool-flyout"]');
+  const fly = await mp.getByTestId('tool-flyout').boundingBox();
+  check(
+    'mobile flyout stays inside the viewport',
+    !!fly && fly.x >= 0 && fly.x + fly.width <= 390,
+    fly ? `x ${fly.x} w ${fly.width}` : 'missing',
+  );
+  await mp.keyboard.press('Escape');
   await mp.locator('.mobile-menu-fab').click();
   await mp.getByRole('tab', { name: 'Project' }).click();
   await mp.getByTestId('browser-tab-genera').click();
