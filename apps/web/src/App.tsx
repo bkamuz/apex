@@ -3653,7 +3653,7 @@ export default function App() {
   // Attach top/base joins the contextual Modify panel (not Annotate).
   const attachToolbar =
     attachableIds.length > 0 ? (
-      <span className="rb-attach" role="group" aria-label={t('attach.group')}>
+      <span className="tool-flyout-attach" role="group" aria-label={t('attach.group')}>
         {attachButtons()}
       </span>
     ) : null;

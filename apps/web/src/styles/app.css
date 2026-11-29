@@ -2015,7 +2015,7 @@ input[type="radio"] {
   }
 
   .context-bar--float {
-    max-width: calc(100% - 116px);
+    right: 88px;
   }
 
   .tool-panel-rail {
@@ -3138,14 +3138,41 @@ input.is-invalid { border-color: var(--danger) !important; outline: 1px solid va
   font-size: 13px;
 }
 
+/* Attach actions stack in the Modify flyout. The old ribbon row clipped them. */
+.tool-flyout-attach {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 2px;
+  width: 100%;
+}
+
+.tool-flyout-attach button {
+  height: auto;
+  max-height: none;
+  padding: 6px 8px;
+  white-space: normal;
+  flex-shrink: 0;
+}
+
+.tool-flyout-attach button:hover {
+  background: var(--chrome-hover);
+}
+
+.tool-flyout-attach button.active {
+  background: var(--apex-accent);
+  color: var(--apex-accent-fg);
+}
+
 .context-bar--float {
   position: absolute;
   z-index: 6;
   top: 42px;
   left: 12px;
-  right: auto;
-  width: max-content;
-  max-width: calc(100% - 400px);
+  /* Stop at the tool rail so the hint can ellipsize instead of growing the bar. */
+  right: 116px;
+  width: auto;
+  max-width: none;
   min-height: 32px;
   border: 0;
   border-radius: 10px;
@@ -3155,7 +3182,8 @@ input.is-invalid { border-color: var(--danger) !important; outline: 1px solid va
 
 @media (max-width: 640px) {
   .context-bar--float {
-    max-width: calc(100% - 96px);
+    right: 88px;
+    max-width: none;
   }
 
   .tool-panel {
@@ -3366,6 +3394,13 @@ input.is-invalid { border-color: var(--danger) !important; outline: 1px solid va
   overflow: hidden;
 }
 
+/* Floating bar: keep every control reachable when the column is narrow. */
+.context-bar.context-bar--float {
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: thin;
+}
+
 .context-bar .ctx-tool {
   display: inline-flex;
   align-items: center;
@@ -3561,6 +3596,12 @@ input.is-invalid { border-color: var(--danger) !important; outline: 1px solid va
   flex-shrink: 0;
 }
 
+.context-bar .ctx-modes,
+.context-bar .ctx-tool,
+.context-bar [data-testid='ctx-genus-species'] {
+  flex-shrink: 0;
+}
+
 /* ---- Ctrl+K command palette ---- */
 .palette-backdrop {
   position: fixed;
@@ -3681,8 +3722,8 @@ input.is-invalid { border-color: var(--danger) !important; outline: 1px solid va
   }
 }
 
-/* Context bar at narrow widths: keep values, drop captions and key hints. */
-@media (max-width: 900px) {
+/* Context bar on laptop widths: keep the controls, drop captions and key hints. */
+@media (max-width: 1400px) {
   .context-bar .ctx-keys,
   .context-bar .ctx-item:not([data-testid='ctx-chain']) .ctx-k,
   .context-bar .ctx-item[data-ctx='align'] {
