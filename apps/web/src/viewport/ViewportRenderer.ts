@@ -118,6 +118,11 @@ uniform mat3 uNormalMat;
 uniform highp int uOutlinePass; // 0=lit, 1=stencil mask, 2=expanded ring, 3=x-ray wash
 uniform float uOutlinePx;
 uniform vec2 uResolution;
+uniform float uHoverPicks[8];
+uniform mediump int uHoverCount;
+uniform float uSelectedPicks[32];
+uniform mediump int uSelectedCount;
+uniform vec3 uHoverCenters[8];
 out vec3 vNormal;
 out vec3 vWorld;
 flat out float vPick;
@@ -125,6 +130,31 @@ out float vGlass;
 out float vGhost;
 out vec3 vColor;
 out float vWash;
+
+bool hoverPickV(float pick) {
+  for (int i = 0; i < 8; i++) {
+    if (i >= uHoverCount) break;
+    if (abs(pick - uHoverPicks[i]) < 0.5) return true;
+  }
+  return false;
+}
+
+bool selectedPickV(float pick) {
+  for (int i = 0; i < 32; i++) {
+    if (i >= uSelectedCount) break;
+    if (abs(pick - uSelectedPicks[i]) < 0.5) return true;
+  }
+  return false;
+}
+
+vec3 hoverCenterV(float pick) {
+  for (int i = 0; i < 8; i++) {
+    if (i >= uHoverCount) break;
+    if (abs(pick - uHoverPicks[i]) < 0.5) return uHoverCenters[i];
+  }
+  return vec3(0.0);
+}
+
 void main(){
   vec4 world = uModel * vec4(aPos, 1.0);
   vWorld = world.xyz;
@@ -149,10 +179,22 @@ void main(){
     vec2 ndcN = clipN.xy / wN;
     vec2 dir = ndcN - ndc;
     float len = length(dir);
-    if (len > 1e-8) {
+    vec2 pixelToNdc = 2.0 / max(uResolution, vec2(1.0));
+    if (len > 1e-4) {
       dir /= len;
-      vec2 pixelToNdc = 2.0 / max(uResolution, vec2(1.0));
       clip.xy += dir * uOutlinePx * pixelToNdc * w;
+    } else if (hoverPickV(aPick) && !selectedPickV(aPick)) {
+      // Plan: the cut face looks straight at the camera, so the geometric
+      // normal has no screen direction. Push each vertex away from the
+      // object's center so the stencil ring still traces the footprint.
+      vec4 cc = uMVP * vec4(hoverCenterV(aPick), 1.0);
+      float wc = abs(cc.w) < 1e-6 ? 1.0 : cc.w;
+      vec2 away = ndc - cc.xy / wc;
+      float alen = length(away);
+      if (alen > 1e-6) {
+        away /= alen;
+        clip.xy += away * uOutlinePx * pixelToNdc * w;
+      }
     }
   }
   gl_Position = clip;
@@ -183,7 +225,7 @@ uniform bool uOcclusionPass;
 uniform float uPickExclude[8];
 uniform int uPickExcludeCount;
 uniform float uOpacity;
-uniform int uSelectionMode; // 0=all, 1=opaque others, 2=selected only, 3=hover only
+uniform int uSelectionMode; // 0=all, 1=opaque others, 2=selected only
 uniform int uPlanMode;
 uniform float uCutY;
 uniform float uCutFade;
@@ -269,23 +311,21 @@ void main(){
       outColor = vec4(0.0);
       return;
     }
-    // Selection orange wins over hover olive when both apply.
-    vec3 col = selected ? vec3(0.98, 0.62, 0.20) : vec3(0.62, 0.84, 0.30);
+    // Selection orange wins over hover green when both apply.
+    // Pass 3 is a selection body wash only. Hover stays a ring (pass 2).
     if (uOutlinePass == 3) {
-      // Soft body wash so buried faces still read through occluders.
-      outColor = vec4(col, selected ? 0.16 : 0.14);
+      if (!selected) discard;
+      outColor = vec4(0.98, 0.62, 0.20, 0.16);
       return;
     }
+    vec3 col = selected ? vec3(0.98, 0.62, 0.20) : vec3(0.62, 0.84, 0.30);
     outColor = vec4(col, 1.0);
     return;
   }
   if ((vGlass > 0.5) != (uGlassPass == 1)) discard;
   bool selected = isSelectedPick(vPick);
-  bool hovered = isHoverPick(vPick);
   if (uSelectionMode == 1 && selected) discard;
   if (uSelectionMode == 2 && !selected) discard;
-  // Dedicated olive overlay pass — selection wins, so skip selected geometry.
-  if (uSelectionMode == 3 && (selected || !hovered)) discard;
   bool slab = isSlabPick(vPick);
   if (uPlanMode != 0 && uMeshLayer == 1 && !slab) discard;
   if (uPlanMode != 0 && uMeshLayer == 2 && slab) discard;
@@ -295,16 +335,8 @@ void main(){
   float hemi = abs(n.y) * 0.5 + 0.5;
   vec3 ambient = mix(uGroundColor, uSkyColor, hemi);
   float wrap = ndl * 0.65 + 0.35;
-  // Selection: warm orange. Hover overlay (mode 3): bright olive.
-  // Inline hover wash (modes 0/1) is a light tint when no overlay yet.
-  bool hoverTint = !selected && hovered && uSelectionMode != 3;
-  vec3 base = selected
-    ? vec3(0.86, 0.52, 0.22)
-    : uSelectionMode == 3
-      ? vec3(0.52, 0.72, 0.28)
-      : hoverTint
-        ? vec3(0.48, 0.64, 0.34)
-        : vColor;
+  // Selection: warm orange. Hover does not tint the fill.
+  vec3 base = selected ? vec3(0.86, 0.52, 0.22) : vColor;
   float alpha = uOpacity;
   if (uPlanMode != 0) {
     float above = vWorld.y - uCutY;
@@ -317,7 +349,7 @@ void main(){
     if (abs(vWorld.y - uCutY) >= 0.12) {
       base = uSlabFill.rgb;
     }
-    if (slab && uMeshLayer != 2 && (selected || hovered)) {
+    if (slab && uMeshLayer != 2 && selected) {
       alpha *= 0.34;
     }
     if (abs(vWorld.y - uCutY) < 0.12) {
@@ -327,38 +359,26 @@ void main(){
   // Plan poche: from above, a solid sliced by the cut plane shows its back
   // faces through the open cut — fill those with the cut colour.
   if (uPlanMode != 0 && uGlassPass == 0 && !gl_FrontFacing && !slab
-      && !selected && uSelectionMode != 3 && vWorld.y <= uCutY + 1e-3) {
+      && !selected && vWorld.y <= uCutY + 1e-3) {
     outColor = uCutFill;
     return;
   }
   // Plan: slabs below the cut read as a flat neutral fill (projection), so
   // walls' cut poche stays legible on top; edges give the thin outline.
-  if (uPlanMode != 0 && slab && uGlassPass == 0 && !selected && uSelectionMode != 3
-      && !hoverTint) {
+  if (uPlanMode != 0 && slab && uGlassPass == 0 && !selected) {
     vec3 fill = mix(uSlabFill.rgb, vColor, clamp(vWash, 0.0, 1.0));
     // Opaque: a see-through floor was letting the terrain sheet paint the rooms.
     outColor = vec4(fill, 1.0);
     return;
   }
   vec3 color = base * (ambient * 0.45 + vec3(wrap) * 0.7);
-  if (uSelectionMode == 3) {
-    color = mix(color, vec3(0.62, 0.86, 0.32), 0.55);
-  } else if (hoverTint) {
-    color = mix(color, vec3(0.58, 0.78, 0.34), 0.35);
-  }
   if (uGlassPass == 1 && vGhost > 0.5) {
     // Ghost: faint warm wash so it reads as a modelling aid, not a solid.
     color = mix(vec3(0.95, 0.72, 0.38), color, selected ? 0.6 : 0.3);
     alpha *= selected ? 0.32 : 0.18;
   } else if (uGlassPass == 1) {
-    if (hovered && !selected) {
-      // Openings are mostly glass — need a strong olive wash or hover is invisible.
-      color = mix(vec3(0.55, 0.82, 0.28), color, 0.22);
-      alpha = max(alpha, 0.55) * 0.72;
-    } else {
-      color = mix(vec3(0.58, 0.78, 0.88), color, selected ? 0.45 : 0.12);
-      alpha *= 0.4;
-    }
+    color = mix(vec3(0.58, 0.78, 0.88), color, selected ? 0.45 : 0.12);
+    alpha *= 0.4;
   }
   outColor = vec4(color, alpha);
 }`;
@@ -532,6 +552,7 @@ type MeshUniforms = {
   uOutlinePass: WebGLUniformLocation | null;
   uOutlinePx: WebGLUniformLocation | null;
   uResolution: WebGLUniformLocation | null;
+  uHoverCenters: WebGLUniformLocation | null;
 };
 
 type LineUniforms = {
@@ -595,6 +616,7 @@ function meshUniforms(gl: WebGL2RenderingContext, prog: WebGLProgram): MeshUnifo
     uOutlinePass: gl.getUniformLocation(prog, 'uOutlinePass'),
     uOutlinePx: gl.getUniformLocation(prog, 'uOutlinePx'),
     uResolution: gl.getUniformLocation(prog, 'uResolution'),
+    uHoverCenters: gl.getUniformLocation(prog, 'uHoverCenters'),
   };
 }
 
@@ -1085,6 +1107,9 @@ export class ViewportRenderer {
   /** Pre-selection hover (Select tool / Tab cycle); not committed selection. */
   private hoveredPickIds: number[] = [];
   private scratchHoverPicks = new Float32Array(8);
+  private scratchHoverCenters = new Float32Array(24);
+  /** Triangle-corner average per pick id, filled in setScene. */
+  private pickCenterSum = new Map<number, { x: number; y: number; z: number; n: number }>();
   /** Live solids replaced by a path-anchor ghost (source + stretch peers). */
   private hiddenPickIds: number[] = [];
   private scratchHiddenPicks = new Float32Array(32);
@@ -1502,6 +1527,7 @@ export class ViewportRenderer {
     }
     const colors = data.appearanceByPick;
     const washes = data.planWashByPick;
+    this.pickCenterSum.clear();
     for (let t = 0; t < triCount; t++) {
       const pid = Number(data.pickIds[t] ?? 0);
       const rgb = colors?.get(pid);
@@ -1509,8 +1535,17 @@ export class ViewportRenderer {
       pickPerVertex[indices[t * 3]] = pid;
       pickPerVertex[indices[t * 3 + 1]] = pid;
       pickPerVertex[indices[t * 3 + 2]] = pid;
+      let center = this.pickCenterSum.get(pid);
+      if (!center) {
+        center = { x: 0, y: 0, z: 0, n: 0 };
+        this.pickCenterSum.set(pid, center);
+      }
       for (let k = 0; k < 3; k++) {
-        const v = indices[t * 3 + k];
+        const v = indices[t * 3 + k]!;
+        center.x += positions[v * 3]!;
+        center.y += positions[v * 3 + 1]!;
+        center.z += positions[v * 3 + 2]!;
+        center.n += 1;
         washPerVertex[v] = wash;
         if (!rgb) continue;
         colorPerVertex[v * 3] = rgb[0];
@@ -1617,7 +1652,7 @@ export class ViewportRenderer {
     }
   }
 
-  /** Olive pre-highlight under the cursor (distinct from selection orange). */
+  /** Green outline under the cursor (no fill tint; distinct from selection orange). */
   setHoveredPickIds(ids: number[]): void {
     this.hoveredPickIds = ids.slice(0, 8);
   }
@@ -2934,19 +2969,6 @@ export class ViewportRenderer {
       gl.drawElements(gl.TRIANGLES, this.indexCount, gl.UNSIGNED_INT, 0);
     }
 
-    // Olive pre-highlight overlay (Select hover / Tab cycle). Selection orange wins.
-    if (!pickPass && !occlusionPass && this.hoveredPickIds.length > 0) {
-      gl.enable(gl.BLEND);
-      gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
-      gl.depthMask(false);
-      gl.uniform1i(u.uMeshLayer, 0);
-      gl.uniform1i(u.uSelectionMode, 3);
-      gl.uniform1f(u.uOpacity, 0.58);
-      gl.drawElements(gl.TRIANGLES, this.indexCount, gl.UNSIGNED_INT, 0);
-      gl.depthMask(true);
-      gl.disable(gl.BLEND);
-    }
-
     if (!pickPass && !occlusionPass) {
       // Glass last: translucent, depth-tested, no depth writes.
       gl.uniform1i(u.uMeshLayer, 0);
@@ -2968,7 +2990,8 @@ export class ViewportRenderer {
   /**
    * X-ray silhouette for hover + selection: stencil-mask the projected mesh,
    * then draw a screen-space-expanded ring with depth test off so the outline
-   * reads through occluding walls/objects. Uses existing pick-id tagging only.
+   * reads through occluding walls/objects. Hover is the ring only. Selection
+   * also keeps its translucent body wash. Uses existing pick-id tagging only.
    */
   private drawHighlightOutline(): void {
     const gl = this.gl;
@@ -3009,6 +3032,15 @@ export class ViewportRenderer {
     }
     gl.uniform1fv(u.uHoverPicks, this.scratchHoverPicks);
     gl.uniform1i(u.uHoverCount, this.hoveredPickIds.length);
+    this.scratchHoverCenters.fill(0);
+    for (let i = 0; i < this.hoveredPickIds.length && i < 8; i++) {
+      const sum = this.pickCenterSum.get(this.hoveredPickIds[i]!);
+      if (!sum || sum.n === 0) continue;
+      this.scratchHoverCenters[i * 3] = sum.x / sum.n;
+      this.scratchHoverCenters[i * 3 + 1] = sum.y / sum.n;
+      this.scratchHoverCenters[i * 3 + 2] = sum.z / sum.n;
+    }
+    gl.uniform3fv(u.uHoverCenters, this.scratchHoverCenters);
     gl.uniform1i(u.uPickPass, 0);
     gl.uniform1i(u.uOcclusionPass, 0);
     gl.uniform1i(u.uPickExcludeCount, 0);
@@ -3042,14 +3074,16 @@ export class ViewportRenderer {
     gl.uniform1i(u.uOutlinePass, 2);
     gl.drawElements(gl.TRIANGLES, this.indexCount, gl.UNSIGNED_INT, 0);
 
-    // Pass 3: soft body wash (still depth-off) so faces buried under roofs/walls
-    // keep a readable tint, not only a thin silhouette ring.
     gl.disable(gl.STENCIL_TEST);
-    gl.enable(gl.BLEND);
-    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
-    gl.uniform1i(u.uOutlinePass, 3);
-    gl.drawElements(gl.TRIANGLES, this.indexCount, gl.UNSIGNED_INT, 0);
-    gl.disable(gl.BLEND);
+    // Body wash is selection only. Skipping it on hover-only avoids an extra
+    // full-mesh draw on the common pre-highlight path.
+    if (this.selectedPickIds.length > 0) {
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+      gl.uniform1i(u.uOutlinePass, 3);
+      gl.drawElements(gl.TRIANGLES, this.indexCount, gl.UNSIGNED_INT, 0);
+      gl.disable(gl.BLEND);
+    }
 
     gl.bindVertexArray(null);
     gl.uniform1i(u.uOutlinePass, 0);
