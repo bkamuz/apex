@@ -47,19 +47,19 @@ test('old theme-button strings are gone', () => {
 });
 
 test('ribbon, context bar and palette strings exist in EN and RU', () => {
-  const keys = Object.keys(en).filter((k) => /^(ribbon|ctx|palette|cmd)\./.test(k));
+  const keys = Object.keys(en).filter((k) => /^(ribbon|toolPanel|ctx|palette|cmd)\./.test(k));
   assert.ok(keys.length > 30, String(keys.length));
   for (const k of keys) {
     assert.ok((ru as Record<string, string>)[k], k);
   }
   for (const k of [...Object.keys(en), ...Object.keys(ru)]) {
     const v = ((en as Record<string, string>)[k] ?? '') + ((ru as Record<string, string>)[k] ?? '');
-    if (/^(ribbon|ctx|palette|cmd)\./.test(k)) assert.ok(!/famil/i.test(v), k);
+    if (/^(ribbon|toolPanel|ctx|palette|cmd)\./.test(k)) assert.ok(!/famil/i.test(v), k);
   }
 });
 
 /** Ribbon, palette, and editor tool chrome — both locales, same keys, no family wording. */
-const TOOL_LABEL_KEY = /^(tool\.|tab\.|ribbon\.|palette\.|cmd\.|mode\.|toolbar\.(view|plan|fit|axon|persp|thin|lines)|genusEditor\.(tool|group|tab|layout|show)\.|component\.apex\.)/;
+const TOOL_LABEL_KEY = /^(tool\.|toolPanel\.|tab\.|ribbon\.|palette\.|cmd\.|mode\.|toolbar\.(view|plan|fit|axon|persp|thin|lines)|genusEditor\.(tool|group|tab|layout|show)\.|component\.apex\.)/;
 
 test('RU and EN tool label key sets match', () => {
   const enKeys = Object.keys(en).filter((k) => TOOL_LABEL_KEY.test(k)).sort();

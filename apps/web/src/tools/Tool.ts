@@ -168,6 +168,21 @@ export interface ToolContext {
 export type ToolGroup = 'select' | 'transform' | 'create';
 
 /**
+ * Geometric type on the floating tool panel.
+ * Select / Linear / Point / Area / Grids & levels / Annotation, plus Modify.
+ * Built-in ids are classified in `plugins/toolGeometry.ts`. Set this when a
+ * plugin tool should not use that map.
+ */
+export type ToolGeometry =
+  | 'select'
+  | 'linear'
+  | 'point'
+  | 'area'
+  | 'grids'
+  | 'annotation'
+  | 'modify';
+
+/**
  * Toolbar tab a tool may declare.
  *
  * Prefer a catalog entry from `ApexTabs` / `TOOL_TABS` (stable id + default
@@ -230,6 +245,12 @@ export interface Tool {
    * such as `place:apex.roof.pitched`.
    */
   readonly hideFromRibbon?: boolean;
+  /**
+   * Geometric panel type. Omit to use `plugins/toolGeometry.ts` (built-in ids,
+   * then placement kind). `null` is not a value — return nothing from the map
+   * to hide a tool (legacy fence, hidden aliases).
+   */
+  readonly geometry?: ToolGeometry;
   /** Component this tool places, for placement tools. */
   readonly componentId?: string;
   /** Category tools: more than one genus, or any genus that has species. */

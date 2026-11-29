@@ -37,6 +37,9 @@ export const alwaysOnPlugins: readonly Plugin[] = [
  *
  * Toggle via Settings; defaults recreate today's full toolbar.
  * Add a pack here — do not branch on component ids in App.tsx.
+ *
+ * Which geometric panel type a tool belongs to (Linear, Point, Area, …) is
+ * data in `./toolGeometry.ts`, not a branch in the shell.
  */
 export const systemPacks: readonly SystemPack[] = [
   {

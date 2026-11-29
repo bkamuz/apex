@@ -184,7 +184,8 @@ import type { DocumentTab } from './ui/ViewTabBar';
 import { PropertiesPanel } from './ui/PropertiesPanel';
 import { GenusSpeciesSection } from './ui/GenusSpeciesSection';
 import { SHAPEABLE_COMPONENTS, SlabShapePanel } from './ui/SlabShapePanel';
-import { ToolsToolbar } from './ui/ToolsToolbar';
+import { FloatingToolPanel } from './ui/toolPanel/FloatingToolPanel';
+import { closeToolPanelFlyout } from './ui/toolPanel/escape';
 import { GettingStartedPanel } from './ui/GettingStartedPanel';
 import { buildSampleProject } from './ui/sampleProject';
 import { appearanceByPick, planWashByPick } from './viewport/appearance';
@@ -2254,6 +2255,7 @@ export default function App() {
         }
         // SettingsMenu owns Escape while its modal is open (closes itself).
         if (document.querySelector('[data-testid="settings-dialog"]')) return;
+        if (closeToolPanelFlyout()) return;
         onEscape();
         return;
       }
@@ -3655,7 +3657,7 @@ export default function App() {
         {attachButtons()}
       </span>
     ) : null;
-  // Attach top/base commands live on the Изменить ribbon; the inspector keeps
+  // Attach top/base commands live in the Modify flyout; the inspector keeps
   // only the pick hint (the attach fields themselves are schema params).
   const attachSection = attachPick ? (
     <div className="empty" style={{ padding: 0, marginTop: 4 }} data-testid="attach-pick-hint">
@@ -4068,6 +4070,17 @@ export default function App() {
             />
           </div>
           <div className="topbar-end">
+            <button
+              type="button"
+              className="palette-open-btn"
+              data-testid="palette-open"
+              title={t('palette.openTitle')}
+              aria-label={t('palette.title')}
+              onClick={() => setPaletteOpen(true)}
+            >
+              <span aria-hidden="true">⌕</span>
+              <kbd>Ctrl K</kbd>
+            </button>
             <SettingsMenu
               debug={debugInfo}
               onToggleDebug={() =>
@@ -4096,33 +4109,6 @@ export default function App() {
             </SettingsMenu>
           </div>
         </div>
-        <ToolsToolbar
-          tools={tools}
-          activeToolId={toolId}
-          onActivateTool={activateTool}
-          selectedCount={selectedIds.length}
-          modifyExtra={attachToolbar}
-          onOpenPalette={() => setPaletteOpen(true)}
-          view={{
-            viewNavigation,
-            onSetViewNavigation: setViewNavigationMode,
-            onFitView: fitView,
-            hairline,
-            onToggleHairline: () => setHairline((v) => !v),
-          }}
-        />
-        <ContextBar
-          tool={tool}
-          drawMode={drawMode}
-          onActivateDrawMode={activateDrawMode}
-          components={components}
-          species={contextSpecies}
-          profiles={profiles}
-          draft={placementDraft}
-          selectedCount={selectedIds.length}
-          statusText={statusText}
-          notice={Boolean(info)}
-        />
       </header>
       <CommandPalette
         open={paletteOpen}
@@ -4301,6 +4287,25 @@ export default function App() {
               aria-label={t('chrome.secondaryView')}
             />
           }
+        />
+        <ContextBar
+          tool={tool}
+          drawMode={drawMode}
+          onActivateDrawMode={activateDrawMode}
+          components={components}
+          species={contextSpecies}
+          profiles={profiles}
+          draft={placementDraft}
+          selectedCount={selectedIds.length}
+          statusText={statusText}
+          notice={Boolean(info)}
+        />
+        <FloatingToolPanel
+          tools={tools}
+          activeToolId={toolId}
+          onActivateTool={activateTool}
+          selectedCount={selectedIds.length}
+          modifyExtra={attachToolbar}
         />
         {isMobile ? (
           <button

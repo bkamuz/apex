@@ -1,7 +1,7 @@
 /**
  * Plan (2D) drawing style per theme — the one place to change how plans read.
  *
- * Light: drawing on paper (#f7f7f5), black cut poche, dark lines.
+ * Light: drawing on the sheet (#e9edf2), black cut poche, dark lines.
  * Dark: Revit/ArchiCAD-dark convention — dark background with light-grey
  * poche and light lines, so plan and the dark UI/3D stay one theme.
  * Hatches will later plug in through `cutFillFor`.
@@ -24,21 +24,40 @@ export interface PlanStyle {
   contour: Rgba;
   activeContour: Rgba;
   gridAxis: Rgba;
+  /** Selection outline. Kept dark enough to read on this theme's paper. */
+  select: Rgba;
+  /** Hover outline. Outline-only; this is the stroke colour. */
+  hover: Rgba;
+  construction: Rgba;
+  reference: Rgba;
+  annotation: Rgba;
+  /** Underlay RGB; the renderer multiplies alpha by the link opacity. */
+  underlay: Rgba;
+  preview: Rgba;
+  section: Rgba;
 }
 
 export const PLAN_STYLES: Record<ResolvedTheme, PlanStyle> = {
   light: {
-    paper: [0xf4 / 255, 0xf5 / 255, 0xf7 / 255, 1], // bimpunk scene (light)
+    paper: [0xe9 / 255, 0xed / 255, 0xf2 / 255, 1],
     cutFill: [0, 0, 0, 1],
     cutFillByCategory: {},
-    slabFill: [0xde / 255, 0xe1 / 255, 0xe6 / 255, 1],
-    gridLine: [0.55, 0.55, 0.53, 0.35],
-    edge: [0.05, 0.05, 0.05, 1],
-    symbol: [0.1, 0.1, 0.1, 1],
-    space: [0.45, 0.5, 0.52, 0.7],
-    contour: [0.45, 0.45, 0.45, 0.5],
-    activeContour: [0.3, 0.3, 0.3, 0.7],
-    gridAxis: [0.38, 0.39, 0.41, 0.95],
+    slabFill: [0xd4 / 255, 0xda / 255, 0xe3 / 255, 1],
+    gridLine: [0.36, 0.4, 0.48, 0.55],
+    edge: [0.08, 0.09, 0.12, 1],
+    symbol: [0.08, 0.09, 0.12, 1],
+    space: [0.18, 0.32, 0.42, 0.9],
+    contour: [0.32, 0.35, 0.4, 0.72],
+    activeContour: [0.16, 0.18, 0.24, 0.92],
+    gridAxis: [0.26, 0.28, 0.36, 0.95],
+    select: [0.7, 0.28, 0.04, 1],
+    hover: [0.16, 0.38, 0.1, 1],
+    construction: [0.32, 0.4, 0.12, 0.98],
+    reference: [0.06, 0.36, 0.5, 0.98],
+    annotation: [0.52, 0.34, 0.02, 0.98],
+    underlay: [0.28, 0.36, 0.48, 1],
+    preview: [0.62, 0.32, 0.04, 1],
+    section: [0.68, 0.3, 0.06, 1],
   },
   dark: {
     paper: [0x17 / 255, 0x1a / 255, 0x21 / 255, 1], // bimpunk scene (dark)
@@ -52,6 +71,14 @@ export const PLAN_STYLES: Record<ResolvedTheme, PlanStyle> = {
     contour: [0.55, 0.55, 0.55, 0.5],
     activeContour: [0.7, 0.7, 0.7, 0.7],
     gridAxis: [0.62, 0.63, 0.65, 0.95],
+    select: [0.98, 0.62, 0.2, 1],
+    hover: [0.62, 0.84, 0.3, 1],
+    construction: [0.62, 0.72, 0.38, 0.95],
+    reference: [0.35, 0.82, 0.95, 0.95],
+    annotation: [0.98, 0.82, 0.35, 0.98],
+    underlay: [0.45, 0.55, 0.68, 1],
+    preview: [0.95, 0.7, 0.3, 1],
+    section: [0.95, 0.58, 0.28, 1],
   },
 };
 

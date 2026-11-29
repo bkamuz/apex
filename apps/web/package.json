@@ -20,6 +20,7 @@
     "icons:check": "python3 scripts/icons/generate.py --check"
   },
   "dependencies": {
+    "@fontsource/golos-text": "^5.2.8",
     "@ifc-lite/geometry": "^8.0.2",
     "@ifc-lite/parser": "^9.8.0",
     "@tauri-apps/api": "^2.12.4",
