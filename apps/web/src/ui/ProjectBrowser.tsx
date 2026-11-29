@@ -344,7 +344,7 @@ function BrowserTreeItem({
       onClick={(event) => {
         if (genusRow) {
           if ((event.target as HTMLElement).closest('.browser-genus-actions')) return;
-          genusRows?.setActiveId(genusActive ? null : item.id);
+          genusRows?.setActiveId(item.id);
           return;
         }
         if (isType) onSelectType(item.id);
