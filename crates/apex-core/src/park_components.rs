@@ -1466,4 +1466,41 @@ mod tests {
             assert!(max - min > 0.1 * half, "{species}: {min}..{max}");
         }
     }
+
+    #[test]
+    fn tree_plan_symbols_are_grouped_by_their_element() {
+        let mut project = Project::new();
+        let place_at = |project: &mut Project, x: f32| {
+            project
+                .create_element(
+                    "apex.tree",
+                    Placement::point(Vec3::new(x, 0.0, 0.0)),
+                    ParamMap::new(),
+                )
+                .expect("tree")
+        };
+        let (a, b) = (place_at(&mut project, 0.0), place_at(&mut project, 20.0));
+        let bench = project
+            .create_element(
+                "apex.bench",
+                Placement::point(Vec3::new(10.0, 0.0, 0.0)),
+                ParamMap::new(),
+            )
+            .expect("bench");
+        let groups = crate::plan_symbols_by_element(&project, None);
+        let ids: Vec<_> = groups.iter().map(|(id, _)| *id).collect();
+        assert!(ids.contains(&a) && ids.contains(&b), "{ids:?}");
+        assert!(!ids.contains(&bench), "a bench draws no plan symbol");
+        for (id, points) in &groups {
+            let x = if *id == a { 0.0 } else { 20.0 };
+            assert!(points.len() > 60 && points.len() % 2 == 0);
+            assert!(
+                points.iter().all(|p| (p.x - x).abs() < 3.0),
+                "symbol stays on its tree"
+            );
+        }
+        // Flat list is the same segments in the same order.
+        let flat: Vec<_> = groups.into_iter().flat_map(|(_, p)| p).collect();
+        assert_eq!(flat, crate::opening_plan_symbols(&project, None));
+    }
 }

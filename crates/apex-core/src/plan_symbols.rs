@@ -13,57 +13,82 @@ const DEFAULT_WALL_THICKNESS: f32 = 0.2;
 
 /// Segment pairs (consecutive points) for every door/window on `level`.
 pub fn opening_plan_symbols(project: &Project, level: Option<crate::LevelId>) -> Vec<Vec3> {
-    let mut out = Vec::new();
+    plan_symbols_by_element(project, level)
+        .into_iter()
+        .flat_map(|(_, points)| points)
+        .collect()
+}
+
+/// The same segment pairs, grouped by the element that draws them, so the
+/// viewport can pick, hover and select an element by its plan symbol.
+pub fn plan_symbols_by_element(
+    project: &Project,
+    level: Option<crate::LevelId>,
+) -> Vec<(crate::ElementId, Vec<Vec3>)> {
+    let mut all = Vec::new();
     for element in project.document().elements() {
-        if element.component_id == "apex.stair" {
-            if level.is_none_or(|l| project.effective_level_id(element.id) == Some(l)) {
-                stair_symbol(project, element, &mut out);
-            }
-            continue;
+        let mut out = Vec::new();
+        element_plan_symbols(project, element, level, &mut out);
+        if !out.is_empty() {
+            all.push((element.id, out));
         }
-        // Genus plan symbols (`plan: {show: symbol}`), any genus.
-        if project
-            .registry()
-            .genus_has_plan_symbols(&element.component_id)
-            && level.is_none_or(|l| project.effective_level_id(element.id) == Some(l))
-        {
-            if let Some(build) = project.element_genus_build(element) {
-                for [a, b] in build.plan_lines {
-                    out.push(a);
-                    out.push(b);
-                }
-            }
+    }
+    all
+}
+
+fn element_plan_symbols(
+    project: &Project,
+    element: &Element,
+    level: Option<crate::LevelId>,
+    out: &mut Vec<Vec3>,
+) {
+    if element.component_id == "apex.stair" {
+        if level.is_none_or(|l| project.effective_level_id(element.id) == Some(l)) {
+            stair_symbol(project, element, out);
         }
-        // Driven by the genus's opening recipe, not by component id.
-        let Some(recipe) = project
-            .registry()
-            .get(&element.component_id)
-            .and_then(|d| d.opening.as_ref())
-        else {
-            continue;
-        };
-        let kind = match recipe.plan_symbol {
-            OpeningPlanSymbol::Swing => Kind::Door,
-            OpeningPlanSymbol::Window => Kind::Window,
-            OpeningPlanSymbol::None => continue,
-        };
-        if let Some(level) = level {
-            if project.effective_level_id(element.id) != Some(level) {
-                continue;
-            }
-        }
-        if let Some(frame) = opening_frame(project, element) {
-            match kind {
-                Kind::Door => {
-                    if !swing_from_geometry(project, element, recipe, &frame, &mut out) {
-                        door_symbol(&frame, &mut out)
-                    }
-                }
-                Kind::Window => window_symbol(&frame, &mut out),
+        return;
+    }
+    // Genus plan symbols (`plan: {show: symbol}`), any genus.
+    if project
+        .registry()
+        .genus_has_plan_symbols(&element.component_id)
+        && level.is_none_or(|l| project.effective_level_id(element.id) == Some(l))
+    {
+        if let Some(build) = project.element_genus_build(element) {
+            for [a, b] in build.plan_lines {
+                out.push(a);
+                out.push(b);
             }
         }
     }
-    out
+    // Driven by the genus's opening recipe, not by component id.
+    let Some(recipe) = project
+        .registry()
+        .get(&element.component_id)
+        .and_then(|d| d.opening.as_ref())
+    else {
+        return;
+    };
+    let kind = match recipe.plan_symbol {
+        OpeningPlanSymbol::Swing => Kind::Door,
+        OpeningPlanSymbol::Window => Kind::Window,
+        OpeningPlanSymbol::None => return,
+    };
+    if let Some(level) = level {
+        if project.effective_level_id(element.id) != Some(level) {
+            return;
+        }
+    }
+    if let Some(frame) = opening_frame(project, element) {
+        match kind {
+            Kind::Door => {
+                if !swing_from_geometry(project, element, recipe, &frame, out) {
+                    door_symbol(&frame, out)
+                }
+            }
+            Kind::Window => window_symbol(&frame, out),
+        }
+    }
 }
 
 enum Kind {

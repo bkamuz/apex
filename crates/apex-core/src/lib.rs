@@ -103,7 +103,7 @@ pub use path_stretch::{
     translate_moves, StretchUpdate, STRETCH_SNAP,
 };
 pub use placement::{Placement, PlacementError, PlacementKind};
-pub use plan_symbols::opening_plan_symbols;
+pub use plan_symbols::{opening_plan_symbols, plan_symbols_by_element};
 pub use plan_underlay::{
     plan_underlay_param_specs, PlanUnderlay, PlanUnderlayError, PlanUnderlayId,
     PlanUnderlayLibrary, UnderlayPolyline,

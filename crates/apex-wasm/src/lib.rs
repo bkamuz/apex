@@ -366,6 +366,9 @@ struct SceneDto {
     view_annotations: Vec<ViewAnnotationDto>,
     /// Door swing / window glazing segment pairs for the active level's plan.
     plan_symbols: Vec<[f32; 3]>,
+    /// Pick id of the element that draws each plan symbol segment (one per
+    /// point pair of `plan_symbols`), so the plan can pick and highlight it.
+    plan_symbol_picks: Vec<f64>,
     levels: Vec<LevelDto>,
     active_level_id: Option<String>,
     fit_bounds_min: Option<[f32; 3]>,
@@ -775,6 +778,14 @@ fn scene_dto(project: &Project) -> SceneDto {
         .collect();
     view_annotations.sort_by(|a, b| a.view_id.cmp(&b.view_id).then_with(|| a.id.cmp(&b.id)));
 
+    let plan_symbols =
+        apex_core::plan_symbols_by_element(project, project.document().active_level_id());
+    let pick_of: std::collections::HashMap<_, _> = buffers
+        .elements
+        .iter()
+        .map(|e| (e.id, e.pick_id as f64))
+        .collect();
+
     SceneDto {
         positions: buffers.positions,
         normals: buffers.normals,
@@ -830,13 +841,17 @@ fn scene_dto(project: &Project) -> SceneDto {
         views,
         sheets,
         view_annotations,
-        plan_symbols: apex_core::opening_plan_symbols(
-            project,
-            project.document().active_level_id(),
-        )
-        .iter()
-        .map(|p| p.to_array())
-        .collect(),
+        plan_symbols: plan_symbols
+            .iter()
+            .flat_map(|(_, pts)| pts.iter().map(|p| p.to_array()))
+            .collect(),
+        plan_symbol_picks: plan_symbols
+            .iter()
+            .flat_map(|(id, pts)| {
+                let pick = pick_of.get(id).copied().unwrap_or(0.0);
+                std::iter::repeat_n(pick, pts.len() / 2)
+            })
+            .collect(),
         levels: sorted_levels(project),
         active_level_id: project
             .document()
