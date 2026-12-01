@@ -119,11 +119,33 @@ export function appearanceChannels(elements: readonly ElementListDto[]): {
  * material. Floors stay paper (0) so the drawing stays a line drawing;
  * site surfaces and terrain wash in so the yard reads.
  */
+function isYardElement(el: { component_id: string; category?: string }): boolean {
+  return (
+    el.category === 'site' ||
+    el.category === 'topo' ||
+    el.component_id === 'apex.site_surface' ||
+    el.component_id === 'apex.terrain'
+  );
+}
+
 export function planWashByPick(elements: readonly ElementListDto[]): Map<number, number> {
   const map = new Map<number, number>();
   for (const el of elements) {
-    const yard = el.component_id === 'apex.site_surface' || el.component_id === 'apex.terrain';
-    if (yard) map.set(el.pick_id, 0.85);
+    if (isYardElement(el)) map.set(el.pick_id, 0.85);
+  }
+  return map;
+}
+
+/**
+ * Plan draw order for the yard. 1 = terrain, drawn first. 2 = a site
+ * covering (lawn, path, paving, …), drawn after so it wins a depth tie
+ * and stays above the terrain. Everything else stays 0.
+ */
+export function planOrderByPick(elements: readonly ElementListDto[]): Map<number, number> {
+  const map = new Map<number, number>();
+  for (const el of elements) {
+    if (el.category === 'topo' || el.component_id === 'apex.terrain') map.set(el.pick_id, 1);
+    else if (el.category === 'site' || el.component_id === 'apex.site_surface') map.set(el.pick_id, 2);
   }
   return map;
 }

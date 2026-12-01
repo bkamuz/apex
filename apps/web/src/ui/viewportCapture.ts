@@ -1,4 +1,5 @@
 import type { SceneDto, ViewDto } from '../types';
+import { planOrderByPick, planWashByPick } from '../viewport/appearance';
 import { ViewportRenderer } from '../viewport/ViewportRenderer';
 import { applyViewToRenderer, filterPickIdsForCategories, hiddenCategoriesForView } from './viewModel';
 
@@ -42,6 +43,8 @@ export function captureViewImage(
         ? toFloatArray(scene.minor_edge_positions)
         : [],
       selectedPickIds: selectedPickIds(scene),
+      planWashByPick: planWashByPick(scene.elements ?? []),
+      planOrderByPick: planOrderByPick(scene.elements ?? []),
       fitCamera: false,
     });
     renderer.setLevelPlanes(

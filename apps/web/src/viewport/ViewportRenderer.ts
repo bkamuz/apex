@@ -54,6 +54,11 @@ export interface SceneMeshData {
   emissiveByPick?: ReadonlyMap<number, Rgb>;
   /** 0..1 plan-slab mix toward the albedo. Missing ids stay paper. */
   planWashByPick?: ReadonlyMap<number, number>;
+  /**
+   * Plan stack for the yard. 1 = terrain, 2 = site covering. Missing ids
+   * stay 0 and still obey the storey cut.
+   */
+  planOrderByPick?: ReadonlyMap<number, number>;
   fitCamera?: boolean;
 }
 
@@ -116,6 +121,7 @@ layout(location=1) in vec3 aNormal;
 layout(location=2) in float aPick;
 layout(location=3) in vec3 aColor;
 layout(location=4) in float aWash;
+layout(location=5) in float aPlanOrder;
 uniform mat4 uMVP;
 uniform mat4 uModel;
 uniform mat3 uNormalMat;
@@ -136,6 +142,7 @@ out float vEmissive;
 out float vPool;
 out vec3 vColor;
 out float vWash;
+flat out float vPlanOrder;
 
 bool hoverPickV(float pick) {
   for (int i = 0; i < 8; i++) {
@@ -166,6 +173,7 @@ void main(){
   vWorld = world.xyz;
   vColor = aColor;
   vWash = aWash;
+  vPlanOrder = aPlanOrder;
   vNormal = normalize(uNormalMat * aNormal);
   // Normal-length tags (genus.rs): 2 glass, 3 ghost, 4 emissive head,
   // 5 accent albedo, 6 legacy glow pool, 7 primary shell (bark, steel).
@@ -221,6 +229,7 @@ in float vEmissive;
 in float vPool;
 in vec3 vColor;
 in float vWash;
+flat in float vPlanOrder;
 uniform int uGlassPass;
 uniform vec3 uLightDir;
 uniform vec3 uSkyColor;
@@ -246,6 +255,7 @@ uniform vec4 uSlabFill;
 uniform vec3 uSelectColor;
 uniform vec3 uHoverColor;
 uniform int uMeshLayer;
+uniform int uYardPass;
 uniform int uSlabPickCount;
 uniform float uSlabPicks[32];
 uniform highp int uOutlinePass; // 0=lit, 1=stencil mask, 2=expanded ring, 3=x-ray wash
@@ -286,7 +296,10 @@ bool isHiddenPick(float pick) {
 void main(){
   // Plan: geometry above the cut is invisible, so it must not be pickable
   // either (a roof would otherwise swallow every click inside the plan).
-  if (uPlanMode != 0 && vWorld.y - uCutY > uCutFade) discard;
+  // Terrain and site coverings are the ground, not a storey. Clipping them
+  // drops the draped top and leaves the terrain solid's underside, so the
+  // lawn reads as bare soil and its isolines never sit on the covering.
+  if (uPlanMode != 0 && vPlanOrder < 0.5 && vWorld.y - uCutY > uCutFade) discard;
   // The glow pool is a 3D cue only. In plan it would be a disc on the paper.
   if (uPlanMode != 0 && vPool > 0.5) discard;
   // Ghost path-anchor drag: suppress live solids replaced by the ghost overlay.
@@ -346,7 +359,11 @@ void main(){
   if (uSelectionMode == 2 && !selected) discard;
   bool slab = isSlabPick(vPick);
   if (uPlanMode != 0 && uMeshLayer == 1 && !slab) discard;
-  if (uPlanMode != 0 && uMeshLayer == 2 && slab) discard;
+  if (uPlanMode != 0 && uMeshLayer == 2 && (slab || vPlanOrder > 0.5)) discard;
+  // Plan yard passes: 1 terrain, 2 coverings (after terrain), 3 other floors.
+  if (uPlanMode != 0 && uYardPass == 1 && abs(vPlanOrder - 1.0) > 0.5) discard;
+  if (uPlanMode != 0 && uYardPass == 2 && abs(vPlanOrder - 2.0) > 0.5) discard;
+  if (uPlanMode != 0 && uYardPass == 3 && (vPlanOrder > 0.5 || !slab)) discard;
   vec3 n = normalize(vNormal);
   // Two-sided: thin walls stay lit when viewed from either side.
   float ndl = abs(dot(n, normalize(uLightDir)));
@@ -363,8 +380,8 @@ void main(){
   float alpha = uOpacity;
   if (uPlanMode != 0) {
     float above = vWorld.y - uCutY;
-    if (above > uCutFade) discard;
-    if (above > 0.0) {
+    if (vPlanOrder < 0.5 && above > uCutFade) discard;
+    if (vPlanOrder < 0.5 && above > 0.0) {
       alpha *= 1.0 - clamp(above / max(uCutFade, 1e-4), 0.0, 0.92);
     }
     // Projection stays a line drawing. Materials show in 3D; the plan only
@@ -388,7 +405,9 @@ void main(){
   }
   // Plan: slabs below the cut read as a flat neutral fill (projection), so
   // walls' cut poche stays legible on top; edges give the thin outline.
-  if (uPlanMode != 0 && slab && uGlassPass == 0 && !selected) {
+  // Yard surfaces use the same flat fill even when they sit above the cut,
+  // so a hill lawn stays its own colour instead of the paper slab tone.
+  if (uPlanMode != 0 && (slab || vPlanOrder > 0.5) && uGlassPass == 0 && !selected) {
     vec3 fill = mix(uSlabFill.rgb, vColor, clamp(vWash, 0.0, 1.0));
     // Opaque: a see-through floor was letting the terrain sheet paint the rooms.
     outColor = vec4(fill, 1.0);
@@ -575,6 +594,7 @@ type MeshUniforms = {
   uCutY: WebGLUniformLocation | null;
   uCutFade: WebGLUniformLocation | null;
   uMeshLayer: WebGLUniformLocation | null;
+  uYardPass: WebGLUniformLocation | null;
   uSlabPickCount: WebGLUniformLocation | null;
   uSlabPicks: WebGLUniformLocation | null;
   uSelectColor: WebGLUniformLocation | null;
@@ -611,6 +631,8 @@ type LineDrawOpts = {
   dashPeriodPx?: number;
   /** Dash-dot (штрихпунктир) instead of plain dashes. */
   dashDot?: boolean;
+  /** Sit just in front of a coplanar fill so isolines are not buried. */
+  front?: boolean;
 };
 
 function meshUniforms(gl: WebGL2RenderingContext, prog: WebGLProgram): MeshUniforms {
@@ -641,6 +663,7 @@ function meshUniforms(gl: WebGL2RenderingContext, prog: WebGLProgram): MeshUnifo
     uCutY: gl.getUniformLocation(prog, 'uCutY'),
     uCutFade: gl.getUniformLocation(prog, 'uCutFade'),
     uMeshLayer: gl.getUniformLocation(prog, 'uMeshLayer'),
+    uYardPass: gl.getUniformLocation(prog, 'uYardPass'),
     uSlabPickCount: gl.getUniformLocation(prog, 'uSlabPickCount'),
     uSlabPicks: gl.getUniformLocation(prog, 'uSlabPicks'),
     uSelectColor: gl.getUniformLocation(prog, 'uSelectColor'),
@@ -1024,6 +1047,7 @@ export class ViewportRenderer {
   private pickBuf: WebGLBuffer;
   private colorBuf: WebGLBuffer;
   private washBuf: WebGLBuffer;
+  private orderBuf: WebGLBuffer;
   private idxBuf: WebGLBuffer;
   private edgeVao: WebGLVertexArrayObject;
   private edgeBuf: WebGLBuffer;
@@ -1219,6 +1243,7 @@ export class ViewportRenderer {
     this.pickBuf = gl.createBuffer()!;
     this.colorBuf = gl.createBuffer()!;
     this.washBuf = gl.createBuffer()!;
+    this.orderBuf = gl.createBuffer()!;
     this.idxBuf = gl.createBuffer()!;
 
     gl.bindVertexArray(this.vao);
@@ -1237,6 +1262,9 @@ export class ViewportRenderer {
     gl.bindBuffer(gl.ARRAY_BUFFER, this.washBuf);
     gl.enableVertexAttribArray(4);
     gl.vertexAttribPointer(4, 1, gl.FLOAT, false, 0, 0);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.orderBuf);
+    gl.enableVertexAttribArray(5);
+    gl.vertexAttribPointer(5, 1, gl.FLOAT, false, 0, 0);
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.idxBuf);
     gl.bindVertexArray(null);
 
@@ -1282,6 +1310,8 @@ export class ViewportRenderer {
     gl.vertexAttrib3f(3, DEFAULT_ALBEDO[0], DEFAULT_ALBEDO[1], DEFAULT_ALBEDO[2]);
     gl.disableVertexAttribArray(4);
     gl.vertexAttrib1f(4, 0);
+    gl.disableVertexAttribArray(5);
+    gl.vertexAttrib1f(5, 0);
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.ghostIdxBuf);
     gl.bindVertexArray(null);
 
@@ -1561,11 +1591,14 @@ export class ViewportRenderer {
     const accents = data.accentByPick;
     const emissives = data.emissiveByPick;
     const washes = data.planWashByPick;
+    const orders = data.planOrderByPick;
+    const orderPerVertex = new Float32Array(vertCount);
     this.pickCenterSum.clear();
     for (let t = 0; t < triCount; t++) {
       const pid = Number(data.pickIds[t] ?? 0);
       const rgb = colors?.get(pid);
       const wash = washes?.get(pid) ?? 0;
+      const order = orders?.get(pid) ?? 0;
       pickPerVertex[indices[t * 3]] = pid;
       pickPerVertex[indices[t * 3 + 1]] = pid;
       pickPerVertex[indices[t * 3 + 2]] = pid;
@@ -1581,6 +1614,7 @@ export class ViewportRenderer {
         center.z += positions[v * 3 + 2]!;
         center.n += 1;
         washPerVertex[v] = wash;
+        orderPerVertex[v] = order;
         const nx = normals[v * 3] ?? 0;
         const ny = normals[v * 3 + 1] ?? 0;
         const nz = normals[v * 3 + 2] ?? 0;
@@ -1605,6 +1639,8 @@ export class ViewportRenderer {
     gl.bufferData(gl.ARRAY_BUFFER, colorPerVertex, gl.DYNAMIC_DRAW);
     gl.bindBuffer(gl.ARRAY_BUFFER, this.washBuf);
     gl.bufferData(gl.ARRAY_BUFFER, washPerVertex, gl.DYNAMIC_DRAW);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.orderBuf);
+    gl.bufferData(gl.ARRAY_BUFFER, orderPerVertex, gl.DYNAMIC_DRAW);
     // ELEMENT_ARRAY_BUFFER binding lives on the VAO — update while it is bound.
     gl.bindVertexArray(this.vao);
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.idxBuf);
@@ -2958,6 +2994,7 @@ export class ViewportRenderer {
     gl.uniform1f(u.uCutFade, this.planCutFade);
     gl.uniform4fv(u.uCutFill, this.planCutFill);
     gl.uniform4fv(u.uSlabFill, this.planSlabFill);
+    gl.uniform1i(u.uYardPass, 0);
     this.uploadSlabPickUniforms(u);
 
     gl.bindVertexArray(this.vao);
@@ -2980,15 +3017,22 @@ export class ViewportRenderer {
       gl.uniform1f(u.uOpacity, 1.0);
       gl.drawElements(gl.TRIANGLES, this.indexCount, gl.UNSIGNED_INT, 0);
     } else if (planLayered) {
-      // Opaque depth: the nearest slab wins, so a terrain sheet under the
-      // lawn and floors does not paint over them. Walls draw next and win
-      // where they are closer (the cut).
+      // Terrain, then site coverings, then other floors, then walls.
+      // Coverings are drawn after the terrain so a depth tie keeps the
+      // lawn/path/paving fill, not the soil under it. Walls still win
+      // where the storey cut is closer.
       gl.disable(gl.BLEND);
       gl.depthMask(true);
       gl.uniform1i(u.uSelectionMode, 0);
       gl.uniform1f(u.uOpacity, 1.0);
-      gl.uniform1i(u.uMeshLayer, 1);
+      gl.uniform1i(u.uMeshLayer, 0);
+      gl.uniform1i(u.uYardPass, 1);
       gl.drawElements(gl.TRIANGLES, this.indexCount, gl.UNSIGNED_INT, 0);
+      gl.uniform1i(u.uYardPass, 2);
+      gl.drawElements(gl.TRIANGLES, this.indexCount, gl.UNSIGNED_INT, 0);
+      gl.uniform1i(u.uYardPass, 3);
+      gl.drawElements(gl.TRIANGLES, this.indexCount, gl.UNSIGNED_INT, 0);
+      gl.uniform1i(u.uYardPass, 0);
       gl.uniform1i(u.uMeshLayer, 2);
       gl.uniform1f(u.uOpacity, 1.0);
       gl.drawElements(gl.TRIANGLES, this.indexCount, gl.UNSIGNED_INT, 0);
@@ -3034,6 +3078,7 @@ export class ViewportRenderer {
       gl.depthMask(true);
       gl.disable(gl.BLEND);
       gl.uniform1i(u.uGlassPass, 0);
+      gl.uniform1i(u.uYardPass, 0);
       gl.disable(gl.POLYGON_OFFSET_FILL);
     }
     gl.bindVertexArray(null);
@@ -3101,6 +3146,7 @@ export class ViewportRenderer {
     gl.uniform1i(u.uSelectionMode, 0);
     gl.uniform1f(u.uOpacity, 1.0);
     gl.uniform1i(u.uPlanMode, plan ? 1 : 0);
+    gl.uniform1i(u.uYardPass, 0);
     gl.uniform1f(u.uCutY, this.planCutY);
     gl.uniform1f(u.uCutFade, this.planCutFade);
     gl.uniform4fv(u.uCutFill, this.planCutFill);
@@ -3169,6 +3215,7 @@ export class ViewportRenderer {
     gl.uniform1i(u.uOutlinePass, 0);
     gl.uniform1f(u.uOpacity, 0.35);
     gl.uniform1i(u.uPlanMode, this.viewNavigation === 'plan' ? 1 : 0);
+    gl.uniform1i(u.uYardPass, 0);
     gl.uniform1f(u.uCutY, this.planCutY);
     gl.uniform1f(u.uCutFade, this.planCutFade);
     gl.uniform4fv(u.uCutFill, this.planCutFill);
@@ -3197,6 +3244,7 @@ export class ViewportRenderer {
       typeof overlayOrOpts === 'boolean' ? { overlay: overlayOrOpts } : overlayOrOpts;
     const overlay = opts.overlay === true;
     const dashPeriodPx = opts.dashPeriodPx ?? 0;
+    const front = opts.front === true;
     const gl = this.gl;
     const { viewProj } = this.cameraMatrices();
     const u = this.lineUniforms;
@@ -3216,6 +3264,12 @@ export class ViewportRenderer {
     } else {
       gl.disable(gl.BLEND);
     }
+    if (front) {
+      // Fills were polygon-offset back. A further step toward the camera
+      // keeps a contour that lies on the covering from losing the depth test.
+      gl.enable(gl.POLYGON_OFFSET_FILL);
+      gl.polygonOffset(-1, -1);
+    }
     gl.useProgram(this.lineProg);
     gl.uniformMatrix4fv(u.uMVP, false, viewProj);
     gl.uniform2f(u.uResolution, this.canvas.width, this.canvas.height);
@@ -3227,6 +3281,7 @@ export class ViewportRenderer {
     gl.drawArrays(gl.TRIANGLES, 0, count);
     gl.bindVertexArray(null);
     if (useBlend) gl.disable(gl.BLEND);
+    if (front) gl.disable(gl.POLYGON_OFFSET_FILL);
     if (overlay) gl.enable(gl.DEPTH_TEST);
     gl.depthFunc(gl.LEQUAL);
     gl.depthMask(true);
@@ -3453,10 +3508,12 @@ export class ViewportRenderer {
     );
     this.drawGridAxes();
     this.drawMeshes(false);
-    // Outlines at true depth; solids were polygon-offset back.
+    // Outlines at true depth; solids were polygon-offset back. `front` pulls
+    // the ribbon one more step toward the camera so a contour that lies on
+    // a covering is not hidden by that covering's fill.
     const edgeWidth = plan ? 2.0 : 2.0;
     const edgeColor: Rgba = plan ? this.ps.edge : this.vt.edge;
-    this.drawLines(this.edgeVao, this.edgeCount, edgeColor, edgeWidth);
+    this.drawLines(this.edgeVao, this.edgeCount, edgeColor, edgeWidth, { front: true });
     // Minor contours on terrain and on the coverings that lie on it: same
     // ink, thinner and faint (Revit secondary contours). Major contours
     // ride in the edge stream above.
@@ -3465,6 +3522,7 @@ export class ViewportRenderer {
       this.minorEdgeCount,
       [edgeColor[0], edgeColor[1], edgeColor[2], MINOR_EDGE_ALPHA],
       MINOR_EDGE_WIDTH,
+      { front: true },
     );
     this.drawGhost();
     // Level contours (inactive dim, active brighter) — double-click to activate.

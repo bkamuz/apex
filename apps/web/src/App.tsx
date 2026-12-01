@@ -190,7 +190,7 @@ import { GettingStartedPanel } from './ui/GettingStartedPanel';
 import { buildSampleProject } from './ui/sampleProject';
 import { buildParkSampleProject } from './ui/parkSample';
 import { requestSampleLoad } from './ui/loadSample';
-import { appearanceChannels, planWashByPick } from './viewport/appearance';
+import { appearanceChannels, planOrderByPick, planWashByPick } from './viewport/appearance';
 import { placementDraft as buildPlacementDraft } from './ui/placementDraft';
 import { defaultNewProfile, nextProfileId } from './ui/profileModel';
 import { AgentBridgeControl } from './ui/AgentBridgeControl';
@@ -810,6 +810,7 @@ export default function App() {
         slabPickIds: slabPickIds(next),
         ...appearanceChannels(next.elements ?? []),
         planWashByPick: planWashByPick(next.elements ?? []),
+        planOrderByPick: planOrderByPick(next.elements ?? []),
         fitCamera,
       });
       syncLevelPlanes(renderer, next);
@@ -854,6 +855,7 @@ export default function App() {
         slabPickIds: slabPickIds(next),
         ...appearanceChannels(next.elements ?? []),
         planWashByPick: planWashByPick(next.elements ?? []),
+        planOrderByPick: planOrderByPick(next.elements ?? []),
         fitCamera: false,
       });
       renderer.setPlanSymbols(next.plan_symbols?.length ? next.plan_symbols : null);
@@ -1454,6 +1456,7 @@ export default function App() {
             selectedPickIds: selectedPickIds(next),
             ...appearanceChannels(next.elements ?? []),
             planWashByPick: planWashByPick(next.elements ?? []),
+            planOrderByPick: planOrderByPick(next.elements ?? []),
             fitCamera: false,
           });
           sync(next);
