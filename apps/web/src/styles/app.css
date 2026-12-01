@@ -3210,8 +3210,12 @@ input.is-invalid { border-color: var(--danger) !important; outline: 1px solid va
   background: var(--chrome-hover);
 }
 
-.tool-type-btn.is-open,
-.tool-type-btn.is-active {
+/* `button:hover:not(.active)` is more specific than a class pair and would
+   paint --chrome-hover over the accent while leaving accent-fg text. */
+button.tool-type-btn.is-open,
+button.tool-type-btn.is-active,
+button.tool-type-btn.is-open:hover,
+button.tool-type-btn.is-active:hover {
   background: var(--apex-accent);
   color: var(--apex-accent-fg);
 }

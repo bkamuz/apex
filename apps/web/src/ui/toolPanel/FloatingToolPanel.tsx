@@ -22,22 +22,23 @@ function shortcutHint(tool: Tool): string | undefined {
   return shortcutForCommand(`tool:${tool.id}`) ?? tool.shortcut;
 }
 
+/** Type-rail glyphs. Flyout rows keep each tool's own icon. */
 function typeIcon(id: ToolGeometry): ToolIconName {
   switch (id) {
     case 'select':
-      return ApexIcons.select;
+      return ApexIcons.typeSelect;
     case 'linear':
-      return ApexIcons.wall;
+      return ApexIcons.typeLinear;
     case 'point':
-      return ApexIcons.column;
+      return ApexIcons.typePoint;
     case 'area':
-      return ApexIcons.slab;
+      return ApexIcons.typeArea;
     case 'grids':
-      return ApexIcons.grid;
+      return ApexIcons.typeGrids;
     case 'annotation':
-      return ApexIcons.dimension;
+      return ApexIcons.typeAnnotation;
     case 'modify':
-      return ApexIcons.move;
+      return ApexIcons.typeModify;
     default: {
       const _never: never = id;
       return _never;

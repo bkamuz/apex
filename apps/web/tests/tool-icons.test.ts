@@ -23,6 +23,33 @@ test('genus editor aliases point at shipped main glyphs', () => {
   }
 });
 
+test('type-rail glyphs are their own catalog ids', () => {
+  const typeIds = [
+    'type-select',
+    'type-linear',
+    'type-point',
+    'type-area',
+    'type-grids',
+    'type-annotation',
+    'type-modify',
+  ];
+  for (const size of TOOL_ICON_SIZES) {
+    for (const id of typeIds) {
+      const svg = TOOL_ICON_SVG[size][id];
+      assert.equal(typeof svg, 'string', `${id} @ ${size}`);
+      assert.match(svg, new RegExp(`id="apx-p-${id}-${size}-`));
+    }
+  }
+  assert.notEqual(TOOL_ICON_SVG[24]['type-linear'], TOOL_ICON_SVG[24].wall);
+  assert.notEqual(TOOL_ICON_SVG[24]['type-point'], TOOL_ICON_SVG[24].column);
+  assert.notEqual(TOOL_ICON_SVG[24]['type-area'], TOOL_ICON_SVG[24].slab);
+  assert.notEqual(TOOL_ICON_SVG[24]['type-grids'], TOOL_ICON_SVG[24].grid);
+  assert.notEqual(TOOL_ICON_SVG[24]['type-annotation'], TOOL_ICON_SVG[24].dimension);
+  assert.notEqual(TOOL_ICON_SVG[24]['type-modify'], TOOL_ICON_SVG[24].move);
+  assert.match(TOOL_ICON_SVG[24].select, /id="apx-p-select-24-/);
+  assert.match(TOOL_ICON_SVG[24].wall, /id="apx-p-wall-24-/);
+});
+
 test('glyphs use currentColor; #000/#fff only inside masks', () => {
   const all = TOOL_ICON_SIZES.flatMap((s) => [...Object.values(TOOL_ICON_SVG[s]), ...Object.values(GENUS_ICON_SVG[s])]);
   for (const svg of all) {
