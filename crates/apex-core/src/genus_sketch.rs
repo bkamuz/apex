@@ -26,6 +26,10 @@ pub enum SketchItem {
     Rect { a: [F; 2], b: [F; 2] },
     /// Circle with centre `c` and radius `r` (a closed loop).
     Circle { c: [F; 2], r: F },
+    /// Axis-aligned rectangle with opposite corners `a`, `b` and corner
+    /// radius `radius` (clamped to half the shorter side). A closed loop.
+    /// Radius 0 is a sharp rectangle.
+    RoundRect { a: [F; 2], b: [F; 2], radius: F },
 }
 
 impl SketchItem {
@@ -34,6 +38,7 @@ impl SketchItem {
             SketchItem::Line { a, b } | SketchItem::Rect { a, b } => a.iter().chain(b).collect(),
             SketchItem::Arc { a, b, bulge } => a.iter().chain(b).chain([bulge]).collect(),
             SketchItem::Circle { c, r } => c.iter().chain([r]).collect(),
+            SketchItem::RoundRect { a, b, radius } => a.iter().chain(b).chain([radius]).collect(),
         }
     }
 }
@@ -142,6 +147,50 @@ fn arc_points(a: [f64; 2], b: [f64; 2], bulge: f64) -> Vec<[f64; 2]> {
         .collect()
 }
 
+/// Closed rounded rectangle. Corner arcs step by about 12°. The radius is
+/// clamped to half the shorter side; a non-positive radius is a sharp rectangle.
+pub fn round_rect_points(a: [f64; 2], b: [f64; 2], radius: f64) -> Vec<[f64; 2]> {
+    let (x0, x1) = (a[0].min(b[0]), a[0].max(b[0]));
+    let (y0, y1) = (a[1].min(b[1]), a[1].max(b[1]));
+    let w = x1 - x0;
+    let h = y1 - y0;
+    let r = radius.max(0.0).min(w * 0.5).min(h * 0.5);
+    if r < TOL {
+        return vec![[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+    }
+    // Quarter-circles at each corner, walking clockwise from the left side.
+    // Extrude reverses a clockwise outline, so winding here does not matter.
+    let step = 12.0_f64.to_radians();
+    let corners = [
+        (
+            [x0 + r, y0 + r],
+            std::f64::consts::PI,
+            1.5 * std::f64::consts::PI,
+        ),
+        (
+            [x1 - r, y0 + r],
+            1.5 * std::f64::consts::PI,
+            2.0 * std::f64::consts::PI,
+        ),
+        ([x1 - r, y1 - r], 0.0, 0.5 * std::f64::consts::PI),
+        (
+            [x0 + r, y1 - r],
+            0.5 * std::f64::consts::PI,
+            std::f64::consts::PI,
+        ),
+    ];
+    let mut pts = Vec::new();
+    for (c, a0, a1) in corners {
+        let sweep = a1 - a0;
+        let n = ((sweep / step).ceil() as usize).max(1);
+        for i in 0..=n {
+            let t = a0 + sweep * i as f64 / n as f64;
+            pts.push([c[0] + r * t.cos(), c[1] + r * t.sin()]);
+        }
+    }
+    pts
+}
+
 fn circle_points(c: [f64; 2], r: f64) -> Vec<[f64; 2]> {
     let n = 32;
     (0..n)
@@ -201,6 +250,13 @@ pub fn sketch_loops(items: &[SketchItem], p: &ParamMap) -> Result<Vec<Vec<[f64; 
                     return Err(err("zero-size circle"));
                 }
                 loops.push(circle_points(c, r));
+            }
+            SketchItem::RoundRect { a, b, radius } => {
+                let (a, b, r) = (ev2(a, p)?, ev2(b, p)?, radius.eval(p)?);
+                if (a[0] - b[0]).abs() < TOL || (a[1] - b[1]).abs() < TOL {
+                    return Err(err("zero-size rounded rectangle"));
+                }
+                loops.push(round_rect_points(a, b, r));
             }
             SketchItem::Line { a, b } => {
                 let (a, b) = (ev2(a, p)?, ev2(b, p)?);
@@ -288,4 +344,29 @@ pub fn sketch_loops(items: &[SketchItem], p: &ParamMap) -> Result<Vec<Vec<[f64; 
     }
     loops.insert(0, o);
     Ok(loops)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_rounded_rectangle_eases_the_corners() {
+        let pts = round_rect_points([0.0, 0.0], [1.0, 0.6], 0.1);
+        assert!(pts.len() > 8);
+        assert!(
+            pts.iter().all(|p| p[0] >= -1e-6
+                && p[0] <= 1.0 + 1e-6
+                && p[1] >= -1e-6
+                && p[1] <= 0.6 + 1e-6),
+            "{pts:?}"
+        );
+        // The corner itself is cut; the tangent point on the left side remains.
+        assert!(pts.iter().all(|p| p[0].hypot(p[1]) > 0.02));
+        assert!(pts
+            .iter()
+            .any(|p| (p[0]).abs() < 1e-6 && (p[1] - 0.1).abs() < 1e-6));
+        let sharp = round_rect_points([0.0, 0.0], [1.0, 0.4], 0.0);
+        assert_eq!(sharp.len(), 4);
+    }
 }

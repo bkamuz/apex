@@ -549,6 +549,10 @@ pub enum Shape {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         sketch: Option<Vec<SketchItem>>,
         depth: [F; 2],
+        /// Shade curved faces as one surface. Sharp corners (about 28° or
+        /// more) stay crisp, and only those creases are drawn as edges.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        smooth: bool,
     },
     /// Closed profile `(r, y)` revolved around the local y axis; or, with
     /// `axis` (a line ref), a `sketch` in the `normal` plane revolved
@@ -568,6 +572,10 @@ pub enum Shape {
         axis: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         angle: Option<F>,
+        /// Same as prism `smooth`. A round silhouette still needs enough
+        /// `segments`; smoothing only removes the faceted shading.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        smooth: bool,
     },
     /// Closed profile loops (outline, then holes) swept along a path: a
     /// `line` / `polyline` ref (`along`) or an inline `path` of local
@@ -586,6 +594,12 @@ pub enum Shape {
         along: Option<String>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         path: Vec<[F; 3]>,
+        /// Fillet radius at each path corner. Empty or 0 keeps a sharp miter.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        bend: Option<F>,
+        /// Same as prism `smooth`.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        smooth: bool,
     },
     /// Parts of the opening recipe in scope (the nearest genus with an
     /// `opening` recipe), or of its plugin generator.
@@ -913,6 +927,7 @@ impl GenusDef {
                 profile,
                 path,
                 sketch,
+                bend,
                 ..
             } => {
                 sketch_params(sketch.as_deref().unwrap_or_default(), out);
@@ -922,6 +937,9 @@ impl GenusDef {
                     .flatten()
                     .for_each(|f| f.params(out));
                 path.iter().for_each(|a| p3(a, out));
+                if let Some(b) = bend {
+                    b.params(out);
+                }
             }
             Shape::OpeningPart { .. } => {}
         };
@@ -1802,6 +1820,7 @@ fn shape_mesh(
             loops,
             sketch,
             depth,
+            smooth,
         } => {
             let o = ref_origin(on)?;
             let origin = frame.point(o);
@@ -1817,6 +1836,9 @@ fn shape_mesh(
             };
             let _ = frame.dir(*normal);
             emit_prism(&mut mesh, &loops, origin, a, b, c, d0, d1);
+            if *smooth {
+                smooth_shading(&mut mesh);
+            }
             let y = origin.y as f64;
             let plan = |u: f64, d: f64| {
                 let w = origin + a * u as f32 + c * d as f32;
@@ -1855,6 +1877,7 @@ fn shape_mesh(
             normal,
             axis,
             angle,
+            smooth,
         } => {
             let seg = (*segments).clamp(3, 256);
             let turn = match angle {
@@ -1884,6 +1907,9 @@ fn shape_mesh(
                     seg,
                     turn,
                 );
+                if *smooth {
+                    smooth_shading(&mut mesh);
+                }
                 return Ok((mesh, Vec::new()));
             }
             let o = frame.point(ref_origin(on)?);
@@ -1898,6 +1924,9 @@ fn shape_mesh(
                     .collect::<Result<_, GenusError>>()?,
             };
             emit_revolve(&mut mesh, &prof, o, Vec3::Y, frame.u, seg, turn);
+            if *smooth {
+                smooth_shading(&mut mesh);
+            }
             Ok((mesh, Vec::new()))
         }
         Shape::Sweep {
@@ -1906,11 +1935,19 @@ fn shape_mesh(
             normal,
             along,
             path,
+            bend,
+            smooth,
         } => {
-            let pts: Vec<[f64; 3]> = match along {
+            let mut pts: Vec<[f64; 3]> = match along {
                 Some(r) => ref_points(r)?,
                 None => path.iter().map(|a| eval3(a, p)).collect::<Result<_, _>>()?,
             };
+            if let Some(radius) = bend {
+                let radius = radius.eval(p)?;
+                if radius > 1e-6 {
+                    pts = fillet_polyline(&pts, radius);
+                }
+            }
             let loops: Vec<Vec<[f64; 2]>> = match sketch {
                 Some(items) => {
                     let loops = sketch_loops(items, p)?;
@@ -1922,9 +1959,231 @@ fn shape_mesh(
                 .iter()
                 .map(|l| l.iter().map(|q| [q[0] as f32, q[1] as f32]).collect())
                 .collect();
-            Ok((sweep_mesh(&loops, &pts, frame)?, Vec::new()))
+            let mut mesh = sweep_mesh(&loops, &pts, frame)?;
+            if *smooth {
+                smooth_shading(&mut mesh);
+            }
+            Ok((mesh, Vec::new()))
         }
         Shape::OpeningPart { .. } => Ok((mesh, Vec::new())),
+    }
+}
+
+/// Replace sharp corners of a polyline with arcs of radius `radius`.
+/// The radius shrinks so neighbouring fillets do not meet. A turn under
+/// about 2° is left sharp.
+pub fn fillet_polyline(pts: &[[f64; 3]], radius: f64) -> Vec<[f64; 3]> {
+    let n = pts.len();
+    if n < 3 || radius <= 1e-6 {
+        return pts.to_vec();
+    }
+    let sub = |a: [f64; 3], b: [f64; 3]| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+    let add = |a: [f64; 3], b: [f64; 3]| [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+    let scale = |a: [f64; 3], s: f64| [a[0] * s, a[1] * s, a[2] * s];
+    let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    let len = |a: [f64; 3]| dot(a, a).sqrt();
+    let cross = |a: [f64; 3], b: [f64; 3]| {
+        [
+            a[1] * b[2] - a[2] * b[1],
+            a[2] * b[0] - a[0] * b[2],
+            a[0] * b[1] - a[1] * b[0],
+        ]
+    };
+    let norm = |a: [f64; 3]| {
+        let l = len(a);
+        if l < 1e-12 {
+            a
+        } else {
+            scale(a, 1.0 / l)
+        }
+    };
+    let mut out = vec![pts[0]];
+    for i in 1..n - 1 {
+        let b = pts[i];
+        let va = sub(pts[i - 1], b);
+        let vc = sub(pts[i + 1], b);
+        let (la, lc) = (len(va), len(vc));
+        if la < 1e-8 || lc < 1e-8 {
+            out.push(b);
+            continue;
+        }
+        let ua = scale(va, 1.0 / la);
+        let uc = scale(vc, 1.0 / lc);
+        let incoming = scale(ua, -1.0);
+        let delta = dot(incoming, uc).clamp(-1.0, 1.0).acos();
+        if delta < 2.0_f64.to_radians() || delta > std::f64::consts::PI - 1e-3 {
+            out.push(b);
+            continue;
+        }
+        let tan_half = (delta * 0.5).tan();
+        if tan_half < 1e-8 {
+            out.push(b);
+            continue;
+        }
+        let t = (radius * tan_half).min(la * 0.45).min(lc * 0.45);
+        let r = t / tan_half;
+        let t1 = add(b, scale(ua, t));
+        let t2 = add(b, scale(uc, t));
+        let bis = norm(add(ua, uc));
+        let half = dot(ua, uc).clamp(-1.0, 1.0).acos() * 0.5;
+        let dist = if half.sin().abs() < 1e-6 {
+            r
+        } else {
+            r / half.sin()
+        };
+        let center = add(b, scale(bis, dist));
+        let v1 = sub(t1, center);
+        let v2 = sub(t2, center);
+        let axis = cross(v1, v2);
+        if len(axis) < 1e-10 || len(v1) < 1e-10 {
+            out.push(b);
+            continue;
+        }
+        let axis_n = norm(axis);
+        let ang = dot(norm(v1), norm(v2)).clamp(-1.0, 1.0).acos();
+        let steps = ((ang / 12.0_f64.to_radians()).ceil() as usize).max(2);
+        out.push(t1);
+        for s in 1..steps {
+            let a = ang * s as f64 / steps as f64;
+            let (sn, cs) = (a.sin(), a.cos());
+            // Rodrigues: v cos + (axis × v) sin + axis (axis · v) (1 − cos).
+            let rotated = add(
+                add(scale(v1, cs), scale(cross(axis_n, v1), sn)),
+                scale(axis_n, dot(axis_n, v1) * (1.0 - cs)),
+            );
+            out.push(add(center, rotated));
+        }
+        out.push(t2);
+    }
+    out.push(pts[n - 1]);
+    out
+}
+
+/// Average vertex normals across faces that meet more gently than about 28°,
+/// and keep an edge only on a crease or a boundary. Flat faces stay flat;
+/// a tessellated cylinder or fillet shades as one surface.
+fn smooth_shading(mesh: &mut TriangleMesh) {
+    let nvert = mesh.vertex_count();
+    let ntri = mesh.triangle_count();
+    if ntri == 0 || mesh.indices.len() != ntri * 3 || mesh.positions.len() < nvert * 3 {
+        return;
+    }
+    let crease = 28.0_f32.to_radians().cos();
+    let pos = |i: u32| {
+        let i = i as usize * 3;
+        Vec3::new(
+            mesh.positions[i],
+            mesh.positions[i + 1],
+            mesh.positions[i + 2],
+        )
+    };
+    let mut face_n = vec![Vec3::ZERO; ntri];
+    for (t, n) in face_n.iter_mut().enumerate() {
+        let a = pos(mesh.indices[t * 3]);
+        let b = pos(mesh.indices[t * 3 + 1]);
+        let c = pos(mesh.indices[t * 3 + 2]);
+        *n = (b - a).cross(c - a).normalize_or_zero();
+    }
+    // Vertices from `push_triangle` are not shared. Weld by position so
+    // faces that meet can share a normal. 0.01 mm.
+    let key = |p: Vec3| {
+        (
+            (p.x * 1.0e5).round() as i64,
+            (p.y * 1.0e5).round() as i64,
+            (p.z * 1.0e5).round() as i64,
+        )
+    };
+    let mut weld_of = vec![0u32; nvert];
+    let mut keys: BTreeMap<(i64, i64, i64), u32> = BTreeMap::new();
+    let mut weld_pos: Vec<[f32; 3]> = Vec::new();
+    for (i, slot) in weld_of.iter_mut().enumerate() {
+        let p = pos(i as u32);
+        let k = key(p);
+        *slot = if let Some(&id) = keys.get(&k) {
+            id
+        } else {
+            let id = weld_pos.len() as u32;
+            keys.insert(k, id);
+            weld_pos.push(p.to_array());
+            id
+        };
+    }
+    let mut groups: Vec<Vec<u32>> = vec![Vec::new(); weld_pos.len()];
+    for (i, &w) in weld_of.iter().enumerate() {
+        groups[w as usize].push(i as u32);
+    }
+    let mut out_n = vec![[0.0_f32; 3]; nvert];
+    for group in &groups {
+        let mut used = vec![false; group.len()];
+        for i in 0..group.len() {
+            if used[i] {
+                continue;
+            }
+            let seed = face_n[group[i] as usize / 3];
+            let mut cluster = vec![i];
+            used[i] = true;
+            if seed.length_squared() > 0.0 {
+                for j in (i + 1)..group.len() {
+                    if used[j] {
+                        continue;
+                    }
+                    let n = face_n[group[j] as usize / 3];
+                    if seed.dot(n) >= crease {
+                        used[j] = true;
+                        cluster.push(j);
+                    }
+                }
+            }
+            let mut acc = Vec3::ZERO;
+            for &k in &cluster {
+                acc += face_n[group[k] as usize / 3];
+            }
+            let avg = acc.normalize_or_zero();
+            let n = if avg.length_squared() > 0.0 {
+                avg
+            } else {
+                seed
+            };
+            for &k in &cluster {
+                out_n[group[k] as usize] = n.to_array();
+            }
+        }
+    }
+    mesh.normals.clear();
+    for n in &out_n {
+        mesh.normals.extend_from_slice(n);
+    }
+    mesh.edges.clear();
+    let mut edges: BTreeMap<(u32, u32), Vec<Vec3>> = BTreeMap::new();
+    for (t, n) in face_n.iter().enumerate() {
+        if n.length_squared() == 0.0 {
+            continue;
+        }
+        let tri = [
+            mesh.indices[t * 3],
+            mesh.indices[t * 3 + 1],
+            mesh.indices[t * 3 + 2],
+        ];
+        for e in 0..3 {
+            let a = weld_of[tri[e] as usize];
+            let b = weld_of[tri[(e + 1) % 3] as usize];
+            if a == b {
+                continue;
+            }
+            let key = if a < b { (a, b) } else { (b, a) };
+            edges.entry(key).or_default().push(*n);
+        }
+    }
+    for ((a, b), ns) in edges {
+        let feature = ns.len() < 2 || ns.iter().any(|n| ns[0].dot(*n) < crease);
+        if feature {
+            let pa = weld_pos[a as usize];
+            let pb = weld_pos[b as usize];
+            let d = Vec3::from_array(pa) - Vec3::from_array(pb);
+            if d.length_squared() > 1e-12 {
+                mesh.push_edge(pa, pb);
+            }
+        }
     }
 }
 
@@ -2272,5 +2531,101 @@ mod tests {
             std::f64::consts::PI,
         );
         assert!((apex_geometry::mesh_volume(&h) - full / 2.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn a_fillet_cuts_the_corner_and_keeps_the_radius() {
+        let path = fillet_polyline(&[[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 0.0, 1.0]], 0.2);
+        assert!(
+            path.iter().all(|p| {
+                let d = ((p[0] - 1.0).powi(2) + p[2].powi(2)).sqrt();
+                d > 0.05
+            }),
+            "the sharp corner survived {path:?}"
+        );
+        let mid = path
+            .iter()
+            .min_by(|p, q| {
+                let dp = (p[0] - 0.941).hypot(p[2] - 0.059);
+                let dq = (q[0] - 0.941).hypot(q[2] - 0.059);
+                dp.total_cmp(&dq)
+            })
+            .copied()
+            .unwrap();
+        assert!(
+            (mid[0] - 0.941).hypot(mid[2] - 0.059) < 0.03,
+            "arc midpoint {mid:?}"
+        );
+        assert!((mid[1]).abs() < 1e-6);
+    }
+
+    #[test]
+    fn smooth_revolve_shades_the_wall_and_keeps_the_rim() {
+        let shape = Shape::Revolve {
+            profile: vec![
+                [F::c(0.0), F::c(0.0)],
+                [F::c(0.5), F::c(0.0)],
+                [F::c(0.5), F::c(1.0)],
+                [F::c(0.0), F::c(1.0)],
+            ],
+            on: None,
+            segments: 24,
+            sketch: None,
+            normal: None,
+            axis: None,
+            angle: None,
+            smooth: true,
+        };
+        let frame = GenusFrame::from_yaw(Vec3::ZERO, 0.0);
+        let (mesh, _) = shape_mesh(
+            &shape,
+            &ParamMap::new(),
+            &frame,
+            &|_| Ok([0.0; 3]),
+            &|_| Err(GenusError::Other("no ref".into())),
+            &|_| Err(GenusError::Other("no line".into())),
+        )
+        .expect("cylinder");
+        let n_of = |i: u32| {
+            let i = i as usize * 3;
+            Vec3::new(mesh.normals[i], mesh.normals[i + 1], mesh.normals[i + 2])
+        };
+        let mut wall_varies = false;
+        for tri in mesh.indices.chunks(3) {
+            let (n0, n1) = (n_of(tri[0]), n_of(tri[1]));
+            if n0.y.abs() < 0.2 && n0.dot(n1) < 0.999 {
+                wall_varies = true;
+                break;
+            }
+        }
+        assert!(wall_varies, "wall triangles are still flat-shaded");
+        // A cap vertex near the axis points up; a wall vertex points out.
+        let mut cap = false;
+        let mut wall = false;
+        for i in 0..mesh.vertex_count() {
+            let p = Vec3::new(
+                mesh.positions[i * 3],
+                mesh.positions[i * 3 + 1],
+                mesh.positions[i * 3 + 2],
+            );
+            let n = n_of(i as u32);
+            let radial = (p.x * p.x + p.z * p.z).sqrt();
+            if p.y > 0.99 && radial < 0.2 && n.y > 0.9 {
+                cap = true;
+            }
+            // The wall is one quad from the bottom rim to the top, so its
+            // vertices sit on the rims and must stay horizontal there.
+            if (p.y < 0.02 || p.y > 0.98) && (radial - 0.5).abs() < 0.02 && n.y.abs() < 0.2 {
+                wall = true;
+            }
+        }
+        assert!(cap && wall, "cap {cap} wall {wall}");
+        // The rim is a crease. A faceted meridian down the wall is not.
+        assert!(
+            mesh.edge_count() < 80,
+            "tessellation edges {}",
+            mesh.edge_count()
+        );
+        assert!(mesh.edge_count() > 8, "missing rims {}", mesh.edge_count());
     }
 }

@@ -171,6 +171,16 @@ export function useSketchTools(a: Args) {
       else if (!samePt(pend[0].q, pt.q)) add({ kind: 'rect', a: pend[0].q, b: pt.q });
       return;
     }
+    if (s.tool === 'round_rect') {
+      if (!pend.length) setSession({ ...s, pending: [pt] });
+      else if (!samePt(pend[0].q, pt.q)) {
+        const w = Math.abs(pt.at[0] - pend[0].at[0]);
+        const h = Math.abs(pt.at[1] - pend[0].at[1]);
+        const radius = Math.round(Math.min(w, h) * 0.2 * 1000) / 1000 || 0.01;
+        add({ kind: 'round_rect', a: pend[0].q, b: pt.q, radius });
+      }
+      return;
+    }
     if (s.tool === 'circle') {
       if (!pend.length) setSession({ ...s, pending: [pt] });
       else {

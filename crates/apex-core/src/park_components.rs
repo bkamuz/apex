@@ -48,13 +48,6 @@ fn solid(id: &str, shape: Shape, material: Option<&str>, visible: Option<&str>) 
     item
 }
 
-fn cuboid(min: [&str; 3], max: [&str; 3]) -> Shape {
-    Shape::Box {
-        min: [min[0].into(), min[1].into(), min[2].into()],
-        max: [max[0].into(), max[1].into(), max[2].into()],
-    }
-}
-
 fn revolve(profile: &[&str], segments: u32) -> Shape {
     Shape::Revolve {
         profile: profile
@@ -67,6 +60,7 @@ fn revolve(profile: &[&str], segments: u32) -> Shape {
         normal: None,
         axis: None,
         angle: None,
+        smooth: false,
     }
 }
 
@@ -128,6 +122,7 @@ fn tri_sketch(a: [&str; 2], b: [&str; 2], c: [&str; 2]) -> Vec<SketchItem> {
     ]
 }
 
+#[allow(clippy::too_many_arguments)]
 fn revolve_about(
     id: &str,
     axis: &str,
@@ -136,6 +131,7 @@ fn revolve_about(
     segments: u32,
     material: &str,
     visible: Option<&str>,
+    smooth: bool,
 ) -> BodyItem {
     solid(
         id,
@@ -147,6 +143,7 @@ fn revolve_about(
             normal: Some(normal),
             axis: Some(axis.into()),
             angle: None,
+            smooth,
         },
         Some(material),
         visible,
@@ -179,8 +176,97 @@ fn tube(id: &str, radius: &str, path: &[[&str; 3]], visible: Option<&str>) -> Bo
                 .iter()
                 .map(|p| [p[0].into(), p[1].into(), p[2].into()])
                 .collect(),
+            bend: None,
+            smooth: false,
         },
         Some("apex.shell"),
+        visible,
+    )
+}
+
+/// Round tube, 24 sides, smooth shading. `bend` fillets path corners.
+fn round_tube(
+    id: &str,
+    radius: &str,
+    path: &[[&str; 3]],
+    bend: Option<&str>,
+    visible: Option<&str>,
+) -> BodyItem {
+    solid(
+        id,
+        Shape::Sweep {
+            profile: disk(radius, 24),
+            sketch: None,
+            normal: None,
+            along: None,
+            path: path
+                .iter()
+                .map(|p| [p[0].into(), p[1].into(), p[2].into()])
+                .collect(),
+            bend: bend.map(|s| s.into()),
+            smooth: true,
+        },
+        Some("apex.shell"),
+        visible,
+    )
+}
+
+/// Smooth solid of revolution about local Y. `profile` is `(r, y)` pairs.
+fn turned(
+    id: &str,
+    profile: &[&str],
+    segments: u32,
+    material: &str,
+    visible: Option<&str>,
+) -> BodyItem {
+    solid(
+        id,
+        Shape::Revolve {
+            profile: profile
+                .chunks(2)
+                .map(|pair| [pair[0].into(), pair[1].into()])
+                .collect(),
+            on: None,
+            segments,
+            sketch: None,
+            normal: None,
+            axis: None,
+            angle: None,
+            smooth: true,
+        },
+        Some(material),
+        visible,
+    )
+}
+
+/// Extruded rounded rectangle. `normal` picks the sketch plane; `a`/`b` are
+/// opposite corners in that plane, `depth` the extrusion range.
+#[allow(clippy::too_many_arguments)]
+fn eased(
+    id: &str,
+    normal: Axis,
+    a: [&str; 2],
+    b: [&str; 2],
+    radius: &str,
+    depth: [&str; 2],
+    material: &str,
+    visible: Option<&str>,
+) -> BodyItem {
+    solid(
+        id,
+        Shape::Prism {
+            normal,
+            on: None,
+            loops: vec![],
+            sketch: Some(vec![SketchItem::RoundRect {
+                a: [a[0].into(), a[1].into()],
+                b: [b[0].into(), b[1].into()],
+                radius: radius.into(),
+            }]),
+            depth: [depth[0].into(), depth[1].into()],
+            smooth: true,
+        },
+        Some(material),
         visible,
     )
 }
@@ -204,176 +290,213 @@ fn canopy_plan() -> PlanRep {
 
 const SEAT: &str = "table + bin < 0.5";
 const BACK: &str = "back > 0.5 and table + bin < 0.5";
+const LOW: &str = "back < 0.5 and table + bin < 0.5";
 const BROAD: &str = "conifer < 0.5";
 const CONIFER: &str = "conifer > 0.5";
 
-/// Park bench: steel end frames to the ground, a full run of seat slats.
-/// Species drop the back, or swap the body for a table or a litter bin.
+/// Contemporary street furniture on one genus. A bench is two bent steel
+/// tubes (real corner radii) and eased wood slats. A backless seat stops at
+/// the bearer. A table is a soft-cornered top on four round legs. A litter
+/// bin is a flared vessel with a ring lid. Species pick which body is shown.
 pub(crate) fn bench() -> ComponentDefinition {
     let mut body = Vec::new();
-    for (side, x0, x1) in [
-        ("l", "-length / 2 + 0.04", "-length / 2 + 0.095"),
-        ("r", "length / 2 - 0.095", "length / 2 - 0.04"),
-    ] {
-        body.push(solid(
-            &format!("front-{side}"),
-            cuboid(
-                [x0, "0", "depth / 2 - 0.11"],
-                [x1, "height - 0.02", "depth / 2 - 0.045"],
-            ),
-            Some("apex.shell"),
-            Some(SEAT),
+    // Tube centreline. The cap of a vertical end sits on y = 0, so the leg
+    // meets the ground instead of floating a radius above it.
+    let sx = "length / 2 - 0.07";
+    let front_z = "depth / 2 - 0.05";
+    let rear_z = "-depth / 2 + 0.02";
+    let knee = "height - 0.055";
+    for (side, x) in [("l", format!("-({sx})")), ("r", format!("({sx})"))] {
+        let x = x.as_str();
+        body.push(round_tube(
+            &format!("frame-{side}"),
+            "0.016",
+            &[
+                [x, "0", front_z],
+                [x, knee, front_z],
+                [x, knee, rear_z],
+                [x, "height + 0.42", rear_z],
+            ],
+            Some("0.06"),
+            Some(BACK),
         ));
-        // Rear post rises to the back when there is one, and stops at the
-        // seat when there is not. Either way it stands on the ground.
-        body.push(solid(
-            &format!("rear-{side}"),
-            cuboid(
-                [
-                    x0,
-                    "0",
-                    "if(back > 0.5, -depth / 2 - 0.03, -depth / 2 + 0.045)",
-                ],
-                [
-                    x1,
-                    "if(back > 0.5, height + 0.46, height - 0.02)",
-                    "if(back > 0.5, -depth / 2 + 0.04, -depth / 2 + 0.11)",
-                ],
-            ),
-            Some("apex.shell"),
-            Some(SEAT),
-        ));
-        body.push(solid(
-            &format!("bearer-{side}"),
-            cuboid(
-                [x0, "height - 0.10", "-depth / 2 + 0.02"],
-                [x1, "height - 0.032", "depth / 2 - 0.05"],
-            ),
-            Some("apex.shell"),
-            Some(SEAT),
+        body.push(round_tube(
+            &format!("rail-{side}"),
+            "0.016",
+            &[[x, "0", front_z], [x, knee, front_z], [x, knee, rear_z]],
+            Some("0.06"),
+            Some(LOW),
         ));
     }
-    body.push(solid(
+    body.push(round_tube(
         "stretcher",
-        cuboid(
-            ["-length / 2 + 0.095", "0.05", "-0.02"],
-            ["length / 2 - 0.095", "0.09", "0.02"],
-        ),
-        Some("apex.shell"),
+        "0.01",
+        &[
+            [&format!("-({sx})"), "0.14", front_z],
+            [&format!("({sx})"), "0.14", front_z],
+        ],
+        None,
         Some(SEAT),
     ));
-    // Five slats across the depth, one gap each. The old four-slat seat
-    // left the middle plank out.
-    let slat_w = "(depth - 0.088) / 5";
-    let pitch = "(depth - 0.088) / 5 + 0.012";
+    body.push(round_tube(
+        "stretcher-rear",
+        "0.01",
+        &[
+            [&format!("-({sx})"), "0.14", rear_z],
+            [&format!("({sx})"), "0.14", rear_z],
+        ],
+        None,
+        Some(BACK),
+    ));
+    // Five eased slats. Gaps stay small so the seat reads as one surface.
+    let slat_w = "(depth - 0.096) / 5";
+    let pitch = "(depth - 0.096) / 5 + 0.01";
     for i in 0..5 {
-        let z0 = format!("-depth / 2 + 0.02 + {i} * {pitch}");
-        let z1 = format!("-depth / 2 + 0.02 + {i} * {pitch} + {slat_w}");
-        body.push(solid(
+        let z0 = format!("-depth / 2 + 0.028 + {i} * ({pitch})");
+        let z1 = format!("-depth / 2 + 0.028 + {i} * ({pitch}) + ({slat_w})");
+        body.push(eased(
             &format!("slat-{i}"),
-            cuboid(
-                ["-length / 2 + 0.03", "height - 0.032", &z0],
-                ["length / 2 - 0.03", "height", &z1],
-            ),
-            Some("apex.wood"),
+            Axis::X,
+            [&z0, "height - 0.026"],
+            [&z1, "height"],
+            "0.006",
+            ["length / 2 - 0.02", "-(length / 2 - 0.02)"],
+            "apex.wood",
             Some(SEAT),
         ));
     }
-    for (i, (y0, y1)) in [
-        ("height + 0.05", "height + 0.12"),
-        ("height + 0.17", "height + 0.24"),
-        ("height + 0.29", "height + 0.42"),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        body.push(solid(
+    for i in 0..3 {
+        let y0 = format!("height + 0.08 + {i} * 0.071");
+        let y1 = format!("height + 0.08 + {i} * 0.071 + 0.052");
+        body.push(eased(
             &format!("back-{i}"),
-            cuboid(
-                ["-length / 2 + 0.06", y0, "-depth / 2 - 0.02"],
-                ["length / 2 - 0.06", y1, "-depth / 2 + 0.028"],
-            ),
-            Some("apex.wood"),
+            Axis::X,
+            ["-depth / 2 + 0.004", &y0],
+            ["-depth / 2 + 0.042", &y1],
+            "0.006",
+            ["length / 2 - 0.05", "-(length / 2 - 0.05)"],
+            "apex.wood",
             Some(BACK),
         ));
     }
-    body.push(solid(
+    body.push(eased(
         "table-top",
-        cuboid(
-            ["-length / 2", "height - 0.04", "-depth / 2"],
-            ["length / 2", "height", "depth / 2"],
-        ),
-        Some("apex.wood"),
+        Axis::Y,
+        ["-length / 2", "-depth / 2"],
+        ["length / 2", "depth / 2"],
+        "0.045",
+        ["height - 0.028", "height"],
+        "apex.wood",
         Some("table > 0.5"),
     ));
-    for (name, x0, x1, z0, z1) in [
-        (
-            "table-leg-a",
-            "-length / 2 + 0.08",
-            "-length / 2 + 0.15",
-            "-depth / 2 + 0.08",
-            "-depth / 2 + 0.15",
-        ),
-        (
-            "table-leg-b",
-            "length / 2 - 0.15",
-            "length / 2 - 0.08",
-            "-depth / 2 + 0.08",
-            "-depth / 2 + 0.15",
-        ),
-        (
-            "table-leg-c",
-            "-length / 2 + 0.08",
-            "-length / 2 + 0.15",
-            "depth / 2 - 0.15",
-            "depth / 2 - 0.08",
-        ),
-        (
-            "table-leg-d",
-            "length / 2 - 0.15",
-            "length / 2 - 0.08",
-            "depth / 2 - 0.15",
-            "depth / 2 - 0.08",
-        ),
+    for (name, x, z) in [
+        ("a", "-(length / 2 - 0.09)", "-(depth / 2 - 0.09)"),
+        ("b", "length / 2 - 0.09", "-(depth / 2 - 0.09)"),
+        ("c", "-(length / 2 - 0.09)", "depth / 2 - 0.09"),
+        ("d", "length / 2 - 0.09", "depth / 2 - 0.09"),
     ] {
-        body.push(solid(
-            name,
-            cuboid([x0, "0", z0], [x1, "height - 0.04", z1]),
-            Some("apex.shell"),
+        body.push(round_tube(
+            &format!("table-leg-{name}"),
+            "0.02",
+            &[[x, "0", z], [x, "height - 0.02", z]],
+            None,
             Some("table > 0.5"),
         ));
     }
-    body.push(solid(
-        "apron-x",
-        cuboid(
-            ["-length / 2 + 0.15", "height - 0.14", "-depth / 2 + 0.08"],
-            ["length / 2 - 0.15", "height - 0.04", "-depth / 2 + 0.13"],
-        ),
-        Some("apex.shell"),
+    let inset_x = "length / 2 - 0.09";
+    let inset_z = "depth / 2 - 0.09";
+    let apron_y = "height - 0.08";
+    body.push(round_tube(
+        "apron-front",
+        "0.012",
+        &[
+            [&format!("-({inset_x})"), apron_y, &format!("-({inset_z})")],
+            [&format!("({inset_x})"), apron_y, &format!("-({inset_z})")],
+        ],
+        None,
         Some("table > 0.5"),
     ));
-    body.push(solid(
-        "apron-x2",
-        cuboid(
-            ["-length / 2 + 0.15", "height - 0.14", "depth / 2 - 0.13"],
-            ["length / 2 - 0.15", "height - 0.04", "depth / 2 - 0.08"],
-        ),
-        Some("apex.shell"),
+    body.push(round_tube(
+        "apron-back",
+        "0.012",
+        &[
+            [&format!("-({inset_x})"), apron_y, inset_z],
+            [&format!("({inset_x})"), apron_y, inset_z],
+        ],
+        None,
         Some("table > 0.5"),
     ));
-    body.push(solid(
+    body.push(round_tube(
+        "apron-left",
+        "0.012",
+        &[
+            [&format!("-({inset_x})"), apron_y, &format!("-({inset_z})")],
+            [&format!("-({inset_x})"), apron_y, inset_z],
+        ],
+        None,
+        Some("table > 0.5"),
+    ));
+    body.push(round_tube(
+        "apron-right",
+        "0.012",
+        &[
+            [inset_x, apron_y, &format!("-({inset_z})")],
+            [inset_x, apron_y, inset_z],
+        ],
+        None,
+        Some("table > 0.5"),
+    ));
+    // Flared steel vessel, open at the top, with a wood ring for the throw hole.
+    body.push(turned(
         "bin-body",
-        cuboid(["-0.2", "0", "-0.2"], ["0.2", "height - 0.06", "0.2"]),
-        Some("apex.shell"),
+        &[
+            "0.150",
+            "0.025",
+            "0.168",
+            "0.012",
+            "0.168",
+            "0",
+            "0.186",
+            "0",
+            "0.196",
+            "0.06",
+            "0.206",
+            "height * 0.70",
+            "0.222",
+            "height * 0.88",
+            "0.234",
+            "height * 0.96",
+            "0.234",
+            "height",
+            "0.196",
+            "height",
+            "0.188",
+            "height * 0.93",
+            "0.176",
+            "height * 0.20",
+            "0.156",
+            "0.05",
+            "0.150",
+            "0.05",
+        ],
+        32,
+        "apex.shell",
         Some("bin > 0.5"),
     ));
-    body.push(solid(
+    body.push(turned(
         "bin-lid",
-        cuboid(
-            ["-0.23", "height - 0.07", "-0.23"],
-            ["0.23", "height", "0.23"],
-        ),
-        Some("apex.wood"),
+        &[
+            "0.055",
+            "height * 0.905",
+            "0.175",
+            "height * 0.905",
+            "0.175",
+            "height * 0.965",
+            "0.048",
+            "height * 0.965",
+        ],
+        32,
+        "apex.wood",
         Some("bin > 0.5"),
     ));
     ComponentDefinition {
@@ -405,7 +528,7 @@ pub(crate) fn bench() -> ComponentDefinition {
         ],
         recipe: extrude(Expr::param("length"), Expr::param("depth"), "height"),
         descriptor: Descriptor::new(
-            "Park bench: wood slats on steel end frames that stand on the ground, facing local +z. A back is carried by the rear posts. Species choose a back, a backless seat, a table, or a litter bin.",
+            "Street furniture: a bench of bent steel tube and eased wood slats, facing local +z. The back is the same tube rising at the rear. Species choose a back, a backless seat, a table with a soft-cornered top, or a flared litter bin.",
         )
         .points("point: one plan point. Rotation yaws the seat; local +z is the direction people face.")
         .constraint("length, height and depth are metres")
@@ -532,6 +655,7 @@ fn crown_blob(
         6,
         "apex.foliage",
         Some(BROAD),
+        false,
     ));
 }
 
@@ -556,6 +680,7 @@ fn whorl(
         6,
         "apex.foliage",
         Some(CONIFER),
+        false,
     ));
 }
 
@@ -689,12 +814,12 @@ const POLE: &str = "bollard + ground < 0.5";
 
 /// Source and aim in the genus frame. The pole lens is the underside of the
 /// head (local +x, shining down). A bollard and a ground light shine up from
-/// the top of the head. Spread is radians.
+/// the top of the cap. Spread is radians.
 fn light_emission() -> LightEmission {
     LightEmission {
         position: [
-            ex("if(bollard + ground > 0.5, 0, 0.62)"),
-            ex("if(bollard + ground > 0.5, height, height - 0.2)"),
+            ex("if(bollard + ground > 0.5, 0, 0.74)"),
+            ex("if(bollard + ground > 0.5, height, height * 0.94 - 0.06)"),
             ex("0"),
         ],
         direction: [ex("0"), ex("if(bollard + ground > 0.5, 1, -1)"), ex("0")],
@@ -711,140 +836,212 @@ pub(crate) fn light() -> ComponentDefinition {
         opening: None,
         default_species: Some("apex.light.pole".into()),
         genus: Some(genus(
-            vec![],
             vec![
-                solid(
+                line_ref(
+                    "head-axis",
+                    ["0.58", "height * 0.94", "0"],
+                    ["0.90", "height * 0.94", "0"],
+                ),
+                line_ref(
+                    "lens-axis",
+                    ["0.74", "height * 0.94 - 0.08", "0"],
+                    ["0.74", "height * 0.94", "0"],
+                ),
+            ],
+            vec![
+                turned(
                     "pole",
-                    revolve(
-                        &["0", "0", "0.045", "0", "0.045", "height", "0", "height"],
-                        8,
-                    ),
-                    Some("apex.shell"),
+                    &[
+                        "0",
+                        "0",
+                        "0.062",
+                        "0",
+                        "0.062",
+                        "0.01",
+                        "0.045",
+                        "0.02",
+                        "0.028",
+                        "height * 0.72",
+                        "0.022",
+                        "height * 0.88",
+                        "0.018",
+                        "height * 0.905",
+                        // The arm leaves here and covers the close, so the shaft
+                        // does not finish as a spike beside the bend.
+                        "0",
+                        "height * 0.912",
+                    ],
+                    32,
+                    "apex.shell",
                     Some(POLE),
                 ),
-                solid(
+                // A cane: out of the shaft, over the path, down into the head.
+                round_tube(
                     "arm",
-                    cuboid(
-                        ["0.02", "height - 0.07", "-0.025"],
-                        ["0.56", "height - 0.02", "0.025"],
-                    ),
-                    Some("apex.shell"),
+                    "0.014",
+                    &[
+                        ["0", "height * 0.90", "0"],
+                        ["0.20", "height * 0.98", "0"],
+                        ["0.58", "height + 0.01", "0"],
+                        ["0.84", "height * 0.94", "0"],
+                    ],
+                    Some("0.16"),
                     Some(POLE),
                 ),
+                // Lens-shaped housing spun about the arm's end. The arc's
+                // bulge is sagitta / (chord / 2) = 0.048 / 0.16.
                 solid(
                     "housing",
-                    cuboid(
-                        ["0.48", "height - 0.16", "-0.10"],
-                        ["0.76", "height - 0.04", "0.10"],
-                    ),
+                    Shape::Revolve {
+                        profile: vec![],
+                        on: None,
+                        segments: 32,
+                        sketch: Some(vec![
+                            SketchItem::Line {
+                                a: ["0.58".into(), "0".into()],
+                                b: ["0.90".into(), "0".into()],
+                            },
+                            SketchItem::Arc {
+                                a: ["0.90".into(), "0".into()],
+                                b: ["0.58".into(), "0".into()],
+                                bulge: "0.3".into(),
+                            },
+                        ]),
+                        normal: Some(Axis::Y),
+                        axis: Some("head-axis".into()),
+                        angle: None,
+                        smooth: true,
+                    },
                     Some("apex.shell"),
                     Some(POLE),
                 ),
-                // Lens on the underside. Local +x is over the path; the
-                // bright face points down.
-                solid(
+                // Bright lens under the housing, spun about a vertical axis at
+                // the head. Local +x reaches over the path; the lens aims down.
+                revolve_about(
                     "head",
-                    cuboid(
-                        ["0.50", "height - 0.20", "-0.08"],
-                        ["0.74", "height - 0.15", "0.08"],
-                    ),
-                    Some("apex.emissive"),
+                    "lens-axis",
+                    Axis::Z,
+                    vec![
+                        SketchItem::Line {
+                            a: ["0.74".into(), "height * 0.94 - 0.06".into()],
+                            b: ["0.786".into(), "height * 0.94 - 0.06".into()],
+                        },
+                        SketchItem::Line {
+                            a: ["0.786".into(), "height * 0.94 - 0.06".into()],
+                            b: ["0.786".into(), "height * 0.94 - 0.044".into()],
+                        },
+                        SketchItem::Line {
+                            a: ["0.786".into(), "height * 0.94 - 0.044".into()],
+                            b: ["0.74".into(), "height * 0.94 - 0.032".into()],
+                        },
+                        SketchItem::Line {
+                            a: ["0.74".into(), "height * 0.94 - 0.032".into()],
+                            b: ["0.74".into(), "height * 0.94 - 0.06".into()],
+                        },
+                    ],
+                    28,
+                    "apex.emissive",
                     Some(POLE),
+                    true,
                 ),
-                solid(
+                turned(
                     "bollard",
-                    revolve(
-                        &[
-                            "0",
-                            "0",
-                            "0.05",
-                            "0",
-                            "0.05",
-                            "height * 0.80",
-                            "0",
-                            "height * 0.80",
-                        ],
-                        8,
-                    ),
-                    Some("apex.shell"),
+                    &[
+                        "0",
+                        "0",
+                        "0.09",
+                        "0",
+                        "0.09",
+                        "0.012",
+                        "0.055",
+                        "0.045",
+                        "0.046",
+                        "height * 0.62",
+                        "0.040",
+                        "height * 0.74",
+                        "0",
+                        "height * 0.76",
+                    ],
+                    32,
+                    "apex.shell",
                     Some("bollard > 0.5"),
                 ),
-                solid(
-                    "bollard-neck",
-                    revolve(
-                        &[
-                            "0",
-                            "height * 0.76",
-                            "0.08",
-                            "height * 0.76",
-                            "0.085",
-                            "height * 0.90",
-                            "0.05",
-                            "height * 0.94",
-                            "0",
-                            "height * 0.94",
-                        ],
-                        8,
-                    ),
-                    Some("apex.shell"),
+                turned(
+                    "bollard-cowl",
+                    &[
+                        "0",
+                        "height * 0.70",
+                        "0.078",
+                        "height * 0.70",
+                        "0.086",
+                        "height * 0.80",
+                        "0.070",
+                        "height * 0.90",
+                        "0.040",
+                        "height * 0.95",
+                        "0",
+                        "height * 0.95",
+                    ],
+                    32,
+                    "apex.shell",
                     Some("bollard > 0.5"),
                 ),
-                solid(
+                turned(
                     "bollard-head",
-                    revolve(
-                        &[
-                            "0",
-                            "height * 0.90",
-                            "0.055",
-                            "height * 0.90",
-                            "0.062",
-                            "height * 0.96",
-                            "0.02",
-                            "height",
-                            "0",
-                            "height",
-                        ],
-                        8,
-                    ),
-                    Some("apex.emissive"),
+                    &[
+                        "0",
+                        "height * 0.90",
+                        "0.048",
+                        "height * 0.90",
+                        "0.052",
+                        "height * 0.95",
+                        "0.028",
+                        "height * 0.99",
+                        "0",
+                        "height",
+                    ],
+                    32,
+                    "apex.emissive",
                     Some("bollard > 0.5"),
                 ),
-                solid(
+                turned(
                     "ground-body",
-                    revolve(
-                        &[
-                            "0",
-                            "0",
-                            "0.10",
-                            "0",
-                            "0.10",
-                            "height * 0.55",
-                            "0",
-                            "height * 0.55",
-                        ],
-                        8,
-                    ),
-                    Some("apex.shell"),
+                    &[
+                        "0",
+                        "0",
+                        "0.12",
+                        "0",
+                        "0.12",
+                        "0.008",
+                        "0.075",
+                        "0.010",
+                        "0.062",
+                        "0.022",
+                        "0.062",
+                        "height * 0.45",
+                        "0",
+                        "height * 0.45",
+                    ],
+                    32,
+                    "apex.shell",
                     Some("ground > 0.5"),
                 ),
-                solid(
+                turned(
                     "ground-lens",
-                    revolve(
-                        &[
-                            "0",
-                            "height * 0.42",
-                            "0.065",
-                            "height * 0.42",
-                            "0.07",
-                            "height * 0.72",
-                            "0.04",
-                            "height",
-                            "0",
-                            "height",
-                        ],
-                        8,
-                    ),
-                    Some("apex.emissive"),
+                    &[
+                        "0",
+                        "height * 0.30",
+                        "0.050",
+                        "height * 0.30",
+                        "0.054",
+                        "height * 0.62",
+                        "0.030",
+                        "height * 0.90",
+                        "0",
+                        "height",
+                    ],
+                    32,
+                    "apex.emissive",
                     Some("ground > 0.5"),
                 ),
             ],
@@ -865,7 +1062,7 @@ pub(crate) fn light() -> ComponentDefinition {
         ],
         recipe: extrude(Expr::constant(0.2), Expr::constant(0.2), "height"),
         descriptor: Descriptor::new(
-            "Luminaire. A pole light is a shaft, an arm along local +x and a lens on the underside of the head aimed down. A bollard shines up and around from the cap. A ground light is a path lens aimed up. The bright part is the source. Nothing is drawn on the ground, and the fixture does not illuminate other geometry. Export records the source point and aim on IfcLightFixture.",
+            "Luminaire. A pole light is a tapered shaft, a bent arm along local +x and a lens under the head aimed down. A bollard shines up from a domed cap. A ground light is a bezel with a lens aimed up. The bright part is the source. Nothing is drawn on the ground, and the fixture does not illuminate other geometry. Export records the source point and aim on IfcLightFixture.",
         )
         .points("point: one plan point. Rotation yaws the head; local +x reaches over the path.")
         .constraint("height is metres; bollard and ground-light species set their own height")
@@ -1225,8 +1422,9 @@ mod tests {
             emission.evaluate(&params.expect("params")).expect("eval")
         };
         let pole = eval("apex.light.pole");
-        assert!((pole.position[0] - 0.62).abs() < 1e-6);
-        assert!((pole.position[1] - (4.5 - 0.2)).abs() < 1e-6);
+        assert!((pole.position[0] - 0.74).abs() < 1e-6);
+        // Lens underside: head axis at 0.94·height, 60 mm below it.
+        assert!((pole.position[1] - (4.5 * 0.94 - 0.06)).abs() < 1e-6);
         assert!(
             (pole.direction[1] + 1.0).abs() < 1e-6,
             "{:?}",
