@@ -26,7 +26,7 @@ use glam::Vec3;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::expr::Expr;
-use crate::genus::{render_normal_tag, GLASS_NORMAL_TAG};
+use crate::genus::{render_normal_tag, soft_material, GLASS_NORMAL_TAG};
 use crate::genus_sketch::{
     plane_coords, plane_point, ref_ids_of, ref_params, sketch_loops, sketch_params, SketchItem,
     REF_PREFIX,
@@ -1523,6 +1523,9 @@ fn build_level(
                 if let Some(scale) = material.as_deref().and_then(render_normal_tag) {
                     tag(&mut mesh, scale);
                 }
+                if material.as_deref().is_some_and(soft_material) {
+                    soften(&mut mesh);
+                }
                 out.solids.push(GenusSolid {
                     path,
                     mesh,
@@ -1626,6 +1629,9 @@ fn build_level(
                     } else if solid.glass {
                         tag(&mut m, GLASS_NORMAL_TAG);
                     }
+                    if solid.material.as_deref().is_some_and(soft_material) {
+                        soften(&mut m);
+                    }
                     solid.mesh = m;
                 }
                 Err(e) => out
@@ -1663,6 +1669,74 @@ fn render_tagged(mesh: &TriangleMesh) -> bool {
         let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
         (len - 1.0).abs() > 0.25
     })
+}
+
+/// Creases sharper than this stay sharp on a soft material.
+const SOFT_CREASE_DEG: f32 = 70.0;
+
+/// Soft material (see [`soft_material`]): drop CAD edges and average the
+/// normals of faces that meet at a shallow crease. The tag (normal length)
+/// is kept, so the renderer still picks the same albedo.
+fn soften(mesh: &mut TriangleMesh) {
+    mesh.edges.clear();
+    mesh.minor_edges.clear();
+    if mesh.indices.is_empty() {
+        return;
+    }
+    let pos = |i: u32| {
+        let k = i as usize * 3;
+        Vec3::new(
+            mesh.positions[k],
+            mesh.positions[k + 1],
+            mesh.positions[k + 2],
+        )
+    };
+    // Area-weighted face normals, facing the way the stored normal does.
+    let faces: Vec<Vec3> = mesh
+        .indices
+        .chunks(3)
+        .map(|t| {
+            let k = t[0] as usize * 3;
+            let dir = Vec3::from_slice(&mesh.normals[k..k + 3]).normalize_or_zero();
+            let area = (pos(t[1]) - pos(t[0]))
+                .cross(pos(t[2]) - pos(t[0]))
+                .length();
+            dir * area
+        })
+        .collect();
+    // Corners grouped by position (0.1 mm), whatever the indexing.
+    let key = |p: Vec3| {
+        (
+            (p.x * 1e4).round() as i64,
+            (p.y * 1e4).round() as i64,
+            (p.z * 1e4).round() as i64,
+        )
+    };
+    let mut at: std::collections::HashMap<(i64, i64, i64), Vec<usize>> =
+        std::collections::HashMap::new();
+    for (f, t) in mesh.indices.chunks(3).enumerate() {
+        for &i in t {
+            at.entry(key(pos(i))).or_default().push(f);
+        }
+    }
+    let cos_crease = SOFT_CREASE_DEG.to_radians().cos();
+    // Corners are per face (revolve and sweep do not share vertices), so
+    // each corner takes the smooth normal of its own face's side.
+    let mut normals = mesh.normals.clone();
+    for (f, t) in mesh.indices.chunks(3).enumerate() {
+        let own = faces[f].normalize_or_zero();
+        for &i in t {
+            let k = i as usize * 3;
+            let scale = Vec3::from_slice(&mesh.normals[k..k + 3]).length();
+            let sum: Vec3 = at[&key(pos(i))]
+                .iter()
+                .map(|&g| faces[g])
+                .filter(|n| n.normalize_or_zero().dot(own) >= cos_crease)
+                .sum();
+            normals[k..k + 3].copy_from_slice(&(sum.normalize_or(own) * scale).to_array());
+        }
+    }
+    mesh.normals = normals;
 }
 
 fn tag(mesh: &mut TriangleMesh, t: f32) {
@@ -2272,5 +2346,41 @@ mod tests {
             std::f64::consts::PI,
         );
         assert!((apex_geometry::mesh_volume(&h) - full / 2.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn soften_drops_edges_and_smooths_shallow_creases_only() {
+        // A ridge of 30° between two faces, and a 90° step at the far side.
+        let mut mesh = TriangleMesh::empty();
+        let up = Vec3::new(0.0, 1.0, 0.0);
+        let tilt = Vec3::new(0.0, 0.866, 0.5);
+        let side = Vec3::new(0.0, 0.0, 1.0);
+        mesh.push_triangle(
+            [0.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [0.0, 0.0, -1.0],
+            (up * 5.0).to_array(),
+        );
+        mesh.push_triangle(
+            [0.0, 0.0, 0.0],
+            [0.0, -0.577, 1.0],
+            [1.0, 0.0, 0.0],
+            (tilt * 5.0).to_array(),
+        );
+        mesh.push_triangle(
+            [0.0, 0.0, -1.0],
+            [1.0, 0.0, -1.0],
+            [0.0, -1.0, -1.0],
+            (side * 5.0).to_array(),
+        );
+        mesh.push_edge([0.0; 3], [1.0, 0.0, 0.0]);
+        soften(&mut mesh);
+        assert_eq!(mesh.edge_count(), 0);
+        let n = |v: usize| Vec3::from_slice(&mesh.normals[v * 3..v * 3 + 3]);
+        // Shared ridge corner: one normal for both faces, tag kept.
+        assert!((n(0) - n(3)).length() < 1e-3, "{:?} {:?}", n(0), n(3));
+        assert!((n(0).length() - 5.0).abs() < 1e-3);
+        // Across the 90° step the first face keeps its own side.
+        assert!(n(2).normalize().dot(side) < 0.5, "{:?}", n(2));
     }
 }

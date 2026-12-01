@@ -111,21 +111,18 @@ fn line_ref(id: &str, from: [&str; 3], to: [&str; 3]) -> RefGeom {
     }
 }
 
-fn tri_sketch(a: [&str; 2], b: [&str; 2], c: [&str; 2]) -> Vec<SketchItem> {
-    vec![
-        SketchItem::Line {
-            a: [a[0].into(), a[1].into()],
-            b: [b[0].into(), b[1].into()],
-        },
-        SketchItem::Line {
-            a: [b[0].into(), b[1].into()],
-            b: [c[0].into(), c[1].into()],
-        },
-        SketchItem::Line {
-            a: [c[0].into(), c[1].into()],
-            b: [a[0].into(), a[1].into()],
-        },
-    ]
+/// Closed sketch loop through `(x, y)` formula points.
+fn loop_sketch(points: &[(String, String)]) -> Vec<SketchItem> {
+    (0..points.len())
+        .map(|i| {
+            let (ax, ay) = &points[i];
+            let (bx, by) = &points[(i + 1) % points.len()];
+            SketchItem::Line {
+                a: [ax.as_str().into(), ay.as_str().into()],
+                b: [bx.as_str().into(), by.as_str().into()],
+            }
+        })
+        .collect()
 }
 
 fn revolve_about(
@@ -180,26 +177,85 @@ fn tube(id: &str, radius: &str, path: &[[&str; 3]], visible: Option<&str>) -> Bo
                 .map(|p| [p[0].into(), p[1].into(), p[2].into()])
                 .collect(),
         },
-        Some("apex.shell"),
+        Some(BARK),
         visible,
     )
 }
 
-fn canopy_plan() -> PlanRep {
-    let n = 12;
-    let lines = (0..n)
+/// Bark and leaves draw soft: no CAD edges, smooth normals
+/// (see [`crate::genus::soft_material`]).
+const BARK: &str = "apex.bark";
+const FOLIAGE: &str = "apex.foliage";
+
+/// Closed plan loop through `(x, z)` points, as symbol segments.
+fn plan_loop(points: &[(String, String)]) -> Vec<[F; 4]> {
+    (0..points.len())
         .map(|i| {
-            let a0 = i as f64 * TAU / n as f64;
-            let a1 = (i + 1) as f64 * TAU / n as f64;
-            [
-                f(&format!("canopy / 2 * {:.6}", a0.cos())),
-                f(&format!("canopy / 2 * {:.6}", a0.sin())),
-                f(&format!("canopy / 2 * {:.6}", a1.cos())),
-                f(&format!("canopy / 2 * {:.6}", a1.sin())),
-            ]
+            let (x0, z0) = &points[i];
+            let (x1, z1) = &points[(i + 1) % points.len()];
+            [f(x0), f(z0), f(x1), f(z1)]
         })
+        .collect()
+}
+
+/// Polar point at `radius` (a formula) times `k`, angle `a` radians.
+fn polar(radius: &str, k: f64, a: f64) -> (String, String) {
+    (
+        format!("({radius}) * {:.6}", k * a.cos()),
+        format!("({radius}) * {:.6}", k * a.sin()),
+    )
+}
+
+/// Trunk at the placement point: a small ring.
+fn trunk_ring() -> Vec<[F; 4]> {
+    let pts: Vec<_> = (0..10)
+        .map(|i| polar("trunk / 2", 1.2, i as f64 * TAU / 10.0))
         .collect();
-    PlanRep::Symbol { lines }
+    plan_loop(&pts)
+}
+
+/// Deciduous canopy in plan: a cloud of scallops of uneven size between
+/// shallow cusps. Every point scales with `canopy`; the widest lobe
+/// reaches the canopy radius.
+fn cloud_plan() -> PlanRep {
+    const LOBES: [f64; 9] = [1.0, 0.86, 0.97, 0.8, 0.94, 0.9, 0.78, 1.0, 0.88];
+    const SPAN: [f64; 9] = [1.1, 0.9, 1.2, 0.8, 1.0, 1.15, 0.85, 1.05, 0.95];
+    const STEPS: usize = 4;
+    let total: f64 = SPAN.iter().sum();
+    let mut pts = Vec::new();
+    let mut a0 = 0.35;
+    for (i, (&bulge, &span)) in LOBES.iter().zip(SPAN.iter()).enumerate() {
+        let da = span / total * TAU;
+        for k in 0..STEPS {
+            let t = k as f64 / STEPS as f64;
+            let cusp = if i % 2 == 0 { 0.84 } else { 0.8 };
+            let r = cusp + (bulge - cusp) * (std::f64::consts::PI * t).sin();
+            pts.push(polar("canopy / 2", r, a0 + da * t));
+        }
+        a0 += da;
+    }
+    PlanRep::Symbol {
+        lines: plan_loop(&pts).into_iter().chain(trunk_ring()).collect(),
+    }
+}
+
+/// Conifer canopy in plan: a ragged ring of short branch tips, uneven
+/// in length, between shallow notches.
+fn ragged_plan() -> PlanRep {
+    const TIPS: [f64; 15] = [
+        1.0, 0.93, 0.97, 0.9, 1.0, 0.94, 0.88, 0.98, 0.92, 1.0, 0.9, 0.96, 0.93, 0.99, 0.91,
+    ];
+    let n = TIPS.len();
+    let step = TAU / n as f64;
+    let mut pts = Vec::new();
+    for (i, &tip) in TIPS.iter().enumerate() {
+        let a = 0.2 + i as f64 * step;
+        pts.push(polar("canopy / 2", tip, a));
+        pts.push(polar("canopy / 2", tip * 0.86, a + step * 0.5));
+    }
+    PlanRep::Symbol {
+        lines: plan_loop(&pts).into_iter().chain(trunk_ring()).collect(),
+    }
 }
 
 const SEAT: &str = "table + bin < 0.5";
@@ -440,11 +496,12 @@ fn trunk(body: &mut Vec<BodyItem>) {
             ],
             7,
         ),
-        Some("apex.shell"),
+        Some(BARK),
         None,
     );
-    // Canopy circle in plan. The cut still shows the trunk; the crown is above it.
-    flare.plan = canopy_plan();
+    // Plan draws the trunk ring with the canopy symbol (on the crown), so
+    // the flare itself stays out of plan.
+    flare.plan = PlanRep::Hidden;
     body.push(flare);
     body.push(tube(
         "trunk-low",
@@ -510,138 +567,156 @@ fn broad_limbs(body: &mut Vec<BodyItem>) {
     ));
 }
 
-fn crown_blob(
+/// One rounded mass of leaves: an ellipsoid turned about a vertical axis at
+/// `(cx, cz)`, from `y0` to `y1`, `r` wide. The widest ring sits a little
+/// below the middle, so a mass looks heavier at the bottom.
+#[allow(clippy::too_many_arguments)]
+fn leaf_mass(
     refs: &mut Vec<RefGeom>,
     body: &mut Vec<BodyItem>,
     id: &str,
-    center: [&str; 3],
-    radii: [&str; 2],
-) {
-    let [cx, cy, cz] = center;
-    let [rx, rz] = radii;
+    at: [&str; 2],
+    span: [&str; 2],
+    r: &str,
+    segments: u32,
+    visible: &str,
+) -> usize {
+    const RINGS: usize = 5;
+    let [cx, cz] = at;
+    let [y0, y1] = span;
     let axis = format!("{id}-axis");
-    let left = format!("({cx}) - ({rx})");
-    let right = format!("({cx}) + ({rx})");
-    let out = format!("({cz}) + ({rz})");
-    refs.push(line_ref(&axis, [&left, cy, cz], [&right, cy, cz]));
-    body.push(revolve_about(
-        id,
-        &axis,
-        Axis::Y,
-        tri_sketch([&left, cz], [cx, &out], [&right, cz]),
-        6,
-        "apex.foliage",
-        Some(BROAD),
-    ));
-}
-
-fn whorl(
-    refs: &mut Vec<RefGeom>,
-    body: &mut Vec<BodyItem>,
-    id: &str,
-    foot: [&str; 3],
-    tip_y: &str,
-    radius: &str,
-) {
-    let [ox, oz, y0] = foot;
-    let axis = format!("{id}-axis");
-    let wide_x = format!("({ox}) + ({radius})");
-    let wide_y = format!("({y0}) + (({tip_y}) - ({y0})) * 0.16");
-    refs.push(line_ref(&axis, [ox, y0, oz], [ox, tip_y, oz]));
+    refs.push(line_ref(&axis, [cx, y0, cz], [cx, y1, cz]));
+    let waist = 0.42;
+    let mut ring: Vec<(String, String)> = Vec::new();
+    for k in 0..=RINGS {
+        let th = -std::f64::consts::FRAC_PI_2 + std::f64::consts::PI * k as f64 / RINGS as f64;
+        let (x, y) = (th.cos(), th.sin());
+        // Below the waist the half-height is `waist`, above it `1 - waist`.
+        let h = if y < 0.0 { waist } else { 1.0 - waist };
+        ring.push((
+            format!("({cx}) + ({r}) * {:.6}", x.max(0.0)),
+            format!("({y0}) + (({y1}) - ({y0})) * {:.6}", waist + h * y),
+        ));
+    }
+    let sketch = loop_sketch(&ring);
     body.push(revolve_about(
         id,
         &axis,
         Axis::Z,
-        tri_sketch([ox, y0], [&wide_x, &wide_y], [ox, tip_y]),
-        6,
-        "apex.foliage",
-        Some(CONIFER),
+        sketch,
+        segments,
+        FOLIAGE,
+        Some(visible),
     ));
+    body.len() - 1
 }
 
-/// A tree: flared leaning trunk, a few limbs, and an irregular crown.
-/// A conifer is the same trunk under four offset branch whorls.
+/// Broad crown: overlapping leaf masses of different size and height, so
+/// the outline is lumpy from every side. `(cx, cz, y0, y1, r, segments)`
+/// as fractions of canopy (x, z, r) and height (y).
+const BROAD_MASSES: [(f64, f64, f64, f64, f64, u32); 7] = [
+    (0.0, 0.0, 0.47, 1.0, 0.31, 9),
+    (0.22, 0.07, 0.52, 0.86, 0.25, 8),
+    (-0.21, -0.09, 0.5, 0.84, 0.26, 8),
+    (0.04, -0.24, 0.56, 0.9, 0.23, 7),
+    (-0.08, 0.23, 0.55, 0.88, 0.24, 7),
+    (0.16, -0.12, 0.68, 0.97, 0.2, 7),
+    (-0.15, 0.1, 0.66, 0.95, 0.19, 7),
+];
+
+/// Conifer side masses that break the turned crown's symmetry.
+const CONIFER_MASSES: [(f64, f64, f64, f64, f64, u32); 3] = [
+    (0.25, 0.06, 0.36, 0.56, 0.15, 7),
+    (-0.12, -0.24, 0.5, 0.7, 0.13, 7),
+    (-0.2, 0.16, 0.26, 0.44, 0.16, 7),
+];
+
+/// Conifer crown profile `(r, y)`: radius as a fraction of the canopy
+/// radius, height as a fraction of `height`. One taper with an uneven
+/// edge, not a stack of identical cones.
+const CONIFER_PROFILE: [(f64, f64); 14] = [
+    (0.0, 0.16),
+    (0.7, 0.18),
+    (0.98, 0.24),
+    (0.92, 0.31),
+    (0.84, 0.36),
+    (0.8, 0.41),
+    (0.66, 0.49),
+    (0.62, 0.54),
+    (0.5, 0.61),
+    (0.44, 0.67),
+    (0.32, 0.75),
+    (0.24, 0.83),
+    (0.12, 0.92),
+    (0.0, 1.0),
+];
+
+fn masses(
+    refs: &mut Vec<RefGeom>,
+    body: &mut Vec<BodyItem>,
+    prefix: &str,
+    list: &[(f64, f64, f64, f64, f64, u32)],
+    visible: &str,
+) -> usize {
+    let mut first = usize::MAX;
+    for (i, &(cx, cz, y0, y1, r, seg)) in list.iter().enumerate() {
+        let at = leaf_mass(
+            refs,
+            body,
+            &format!("{prefix}-{i}"),
+            [&format!("canopy * {cx}"), &format!("canopy * {cz}")],
+            [&format!("height * {y0}"), &format!("height * {y1}")],
+            &format!("canopy * {r}"),
+            seg,
+            visible,
+        );
+        first = first.min(at);
+    }
+    first
+}
+
+/// A tree: flared leaning trunk, a few limbs, and a crown of overlapping
+/// leaf masses. A conifer is the same trunk under one tapering crown with
+/// an uneven edge. Leaves and bark have no CAD edges (soft materials).
 pub(crate) fn tree() -> ComponentDefinition {
     let mut refs = Vec::new();
     let mut body = Vec::new();
     trunk(&mut body);
     broad_limbs(&mut body);
-    body.push(solid(
-        "crown",
-        revolve(
-            &[
-                "0",
-                "height * 0.46",
-                "canopy / 2 * 0.28",
-                "height * 0.52",
-                "canopy / 2 * 0.50",
-                "height * 0.64",
-                "canopy / 2 * 0.58",
-                "height * 0.74",
-                "canopy / 2 * 0.42",
-                "height * 0.86",
-                "canopy / 2 * 0.18",
-                "height * 0.96",
-                "0",
-                "height",
-            ],
-            8,
-        ),
-        Some("apex.foliage"),
-        Some(BROAD),
+    let crown = masses(&mut refs, &mut body, "crown", &BROAD_MASSES, BROAD);
+    body[crown].plan = cloud_plan();
+    let axis = "conifer-axis";
+    refs.push(line_ref(
+        axis,
+        ["canopy * 0.01", "0", "-canopy * 0.01"],
+        ["canopy * 0.01", "height", "-canopy * 0.01"],
     ));
-    crown_blob(
-        &mut refs,
-        &mut body,
-        "blob-a",
-        ["canopy * 0.34", "height * 0.72", "canopy * 0.10"],
-        ["canopy * 0.20", "canopy * 0.16"],
+    let profile: Vec<(String, String)> = CONIFER_PROFILE
+        .iter()
+        .map(|&(r, y)| {
+            (
+                format!("canopy * 0.01 + canopy / 2 * {r}"),
+                format!("height * {y}"),
+            )
+        })
+        .collect();
+    let mut conifer = revolve_about(
+        "conifer-crown",
+        axis,
+        Axis::Z,
+        loop_sketch(&profile),
+        11,
+        FOLIAGE,
+        Some(CONIFER),
     );
-    crown_blob(
+    conifer.plan = ragged_plan();
+    body.push(conifer);
+    masses(
         &mut refs,
         &mut body,
-        "blob-b",
-        ["-canopy * 0.30", "height * 0.68", "-canopy * 0.12"],
-        ["canopy * 0.18", "canopy * 0.20"],
-    );
-    crown_blob(
-        &mut refs,
-        &mut body,
-        "blob-c",
-        ["canopy * 0.06", "height * 0.78", "-canopy * 0.32"],
-        ["canopy * 0.16", "canopy * 0.18"],
-    );
-    whorl(
-        &mut refs,
-        &mut body,
-        "whorl-0",
-        ["canopy * 0.02", "0", "height * 0.26"],
-        "height * 0.52",
-        "canopy / 2",
-    );
-    whorl(
-        &mut refs,
-        &mut body,
-        "whorl-1",
-        ["-canopy * 0.03", "canopy * 0.02", "height * 0.40"],
-        "height * 0.68",
-        "canopy / 2 * 0.76",
-    );
-    whorl(
-        &mut refs,
-        &mut body,
-        "whorl-2",
-        ["canopy * 0.015", "-canopy * 0.025", "height * 0.54"],
-        "height * 0.82",
-        "canopy / 2 * 0.52",
-    );
-    whorl(
-        &mut refs,
-        &mut body,
-        "whorl-3",
-        ["0", "canopy * 0.01", "height * 0.68"],
-        "height",
-        "canopy / 2 * 0.30",
+        "conifer-side",
+        &CONIFER_MASSES,
+        CONIFER,
     );
     ComponentDefinition {
         opening: None,
@@ -668,7 +743,7 @@ pub(crate) fn tree() -> ComponentDefinition {
         ],
         recipe: extrude(Expr::param("canopy"), Expr::param("trunk"), "height"),
         descriptor: Descriptor::new(
-            "Tree: a flared trunk that leans, three limbs and an uneven crown of overlapping masses, or a conifer of four offset branch whorls on the same trunk. Plan draws the canopy as a circle. Polygon count stays in the low hundreds.",
+            "Tree: a flared trunk that leans, three limbs and a crown of overlapping leaf masses, or a conifer: one tapering crown with an uneven edge on the same trunk. Leaves and bark have no CAD edges. Plan draws an irregular canopy cloud (ragged for a conifer) and a small trunk ring. Polygon count stays in the hundreds.",
         )
         .points("point: one plan point at the trunk")
         .constraint("height, canopy and trunk are metres")
@@ -1162,7 +1237,7 @@ mod tests {
         assert!(has_tag(&conifer, 5.0));
         assert!(has_tag(&conifer, 7.0));
         assert!(con_hi[1] > 6.0, "conifer height {}", con_hi[1]);
-        // Four whorls, not one turned shape: foliage in the lower and upper crown.
+        // One taper from the lower crown to the tip.
         assert!(shell_or_foliage_in(&conifer, 2.0, 3.5));
         assert!(shell_or_foliage_in(&conifer, 6.5, 9.5));
 
@@ -1270,5 +1345,125 @@ mod tests {
             "length {}",
             hi[0] - lo[0]
         );
+    }
+
+    fn tree_with(params: ParamMap) -> (Project, crate::ElementId) {
+        let mut project = Project::new();
+        let id = project
+            .create_element(
+                "apex.tree",
+                Placement::point(Vec3::new(3.0, 0.0, -2.0)),
+                params,
+            )
+            .expect("tree");
+        (project, id)
+    }
+
+    #[test]
+    fn tree_leaves_and_bark_have_no_mesh_lines() {
+        for species in [
+            "apex.tree.deciduous",
+            "apex.tree.conifer",
+            "apex.tree.ornamental",
+        ] {
+            let tree = place(
+                "apex.tree",
+                ParamMap::new().with("species", ParamValue::Text(species.into())),
+            );
+            // No black line on every facet of the crown or the trunk.
+            assert_eq!(tree.edge_count(), 0, "{species} edges");
+            assert!(has_tag(&tree, 5.0) && has_tag(&tree, 7.0), "{species}");
+            // Smooth: most foliage corners do not carry their flat face normal.
+            let (mut soft, mut all) = (0, 0);
+            for t in tree.indices.chunks(3) {
+                let n = |i: u32| {
+                    let k = i as usize * 3;
+                    Vec3::from_slice(&tree.normals[k..k + 3])
+                };
+                if (n(t[0]).length() - 5.0).abs() > 0.3 {
+                    continue;
+                }
+                all += 1;
+                if n(t[0]).normalize().dot(n(t[1]).normalize()) < 0.9999 {
+                    soft += 1;
+                }
+            }
+            assert!(
+                soft * 2 > all,
+                "{species}: {soft} of {all} foliage faces shaded smooth"
+            );
+        }
+        // Other park genera keep their outlines.
+        assert!(place("apex.bench", ParamMap::new()).edge_count() > 20);
+        assert!(place("apex.light", ParamMap::new()).edge_count() > 8);
+    }
+
+    #[test]
+    fn tree_triangle_budget() {
+        for species in ["apex.tree.deciduous", "apex.tree.conifer"] {
+            let tree = place(
+                "apex.tree",
+                ParamMap::new().with("species", ParamValue::Text(species.into())),
+            );
+            assert!(
+                (200..900).contains(&tree.triangle_count()),
+                "{species} {}",
+                tree.triangle_count()
+            );
+        }
+    }
+
+    /// Plan symbol of one tree as radii from the trunk: (segment start, end).
+    fn plan_radii(params: ParamMap) -> Vec<(f32, f32)> {
+        let (project, _) = tree_with(params);
+        let centre = Vec3::new(3.0, 0.0, -2.0);
+        let r = |p: Vec3| Vec3::new(p.x - centre.x, 0.0, p.z - centre.z).length();
+        crate::opening_plan_symbols(&project, None)
+            .chunks(2)
+            .map(|s| (r(s[0]), r(s[1])))
+            .collect()
+    }
+
+    #[test]
+    fn tree_plan_is_a_cloud_and_a_trunk_ring_without_spokes() {
+        for (species, canopy, trunk) in [
+            ("apex.tree.deciduous", 4.5_f32, 0.22_f32),
+            ("apex.tree.deciduous", 7.0, 0.3),
+            ("apex.tree.conifer", 2.6, 0.18),
+        ] {
+            let mut params = ParamMap::new().with("species", ParamValue::Text(species.into()));
+            if species.ends_with("deciduous") {
+                params = params
+                    .with("canopy", ParamValue::Length(canopy as f64))
+                    .with("trunk", ParamValue::Length(trunk as f64));
+            }
+            let radii = plan_radii(params);
+            assert!(radii.len() > 30, "{species} {}", radii.len());
+            let half = canopy / 2.0;
+            let ring = trunk / 2.0 * 1.2 + 1e-3;
+            let mut outer = Vec::new();
+            for &(a, b) in &radii {
+                let trunk_seg = a <= ring && b <= ring;
+                let canopy_seg =
+                    a > half * 0.7 && b > half * 0.7 && a <= half + 1e-3 && b <= half + 1e-3;
+                // A spoke would run from the trunk out to the canopy.
+                assert!(trunk_seg || canopy_seg, "{species}: segment {a}..{b}");
+                if canopy_seg {
+                    outer.push(a);
+                }
+            }
+            assert!(
+                radii.iter().any(|&(a, _)| a <= ring),
+                "{species}: trunk ring"
+            );
+            let max = outer.iter().cloned().fold(0.0, f32::max);
+            let min = outer.iter().cloned().fold(f32::MAX, f32::min);
+            assert!(
+                (max - half).abs() < 0.02 * half,
+                "{species}: scales with canopy {max}"
+            );
+            // Irregular, not a regular polygon.
+            assert!(max - min > 0.1 * half, "{species}: {min}..{max}");
+        }
     }
 }

@@ -51,9 +51,17 @@ pub fn render_normal_tag(material: &str) -> Option<f32> {
         "apex.emissive" => Some(EMISSIVE_NORMAL_TAG),
         "apex.wood" | "apex.foliage" => Some(ACCENT_NORMAL_TAG),
         "apex.glow" => Some(GLOW_POOL_TAG),
-        "apex.shell" => Some(SHELL_NORMAL_TAG),
+        "apex.shell" | "apex.bark" => Some(SHELL_NORMAL_TAG),
         _ => None,
     }
+}
+
+/// Organic materials (a crown, bark) draw as a soft mass: no CAD edges and
+/// smooth normals across shallow creases. Their faces are an approximation
+/// of leaves and wood, so a line on every facet reads as a cut gem. Plan
+/// shows them through the genus's plan symbol instead of projected edges.
+pub fn soft_material(material: &str) -> bool {
+    matches!(material, "apex.foliage" | "apex.bark")
 }
 /// Gap between a moving sash/leaf and the fixed frame.
 pub const SASH_GAP: f64 = 0.002;
