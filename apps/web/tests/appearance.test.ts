@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { appearanceRgb, planWashByPick } from '../src/viewport/appearance.ts';
+import { appearanceRgb, planOrderByPick, planWashByPick } from '../src/viewport/appearance.ts';
 
 test('site surfaces and the shell use distinct fill colours', () => {
   const lawn = appearanceRgb({ component_id: 'apex.site_surface', category: 'site', surface_kind: 'lawn' });
@@ -32,4 +32,14 @@ test('site surfaces and the shell use distinct fill colours', () => {
   assert.equal(wash.get(2), 0.85);
   assert.equal(wash.get(3), 0.85);
   assert.equal(wash.has(4), false);
+  const order = planOrderByPick([
+    { pick_id: 1, component_id: 'apex.slab', category: 'slab' },
+    { pick_id: 2, component_id: 'apex.site_surface', category: 'site' },
+    { pick_id: 3, component_id: 'apex.terrain', category: 'topo' },
+    { pick_id: 4, component_id: 'apex.wall', category: 'wall' },
+  ] as never);
+  assert.equal(order.has(1), false);
+  assert.equal(order.get(2), 2);
+  assert.equal(order.get(3), 1);
+  assert.equal(order.has(4), false);
 });
