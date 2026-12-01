@@ -1,15 +1,13 @@
 import { useI18n } from '../i18n';
-import type { ProjectionMode, ViewNavigationMode } from '../viewport/ViewportRenderer';
+import type { ViewNavigationMode } from '../viewport/ViewportRenderer';
 
 type Props = {
   viewNavigation: ViewNavigationMode;
-  projection: ProjectionMode;
   onSetViewNavigation: (mode: ViewNavigationMode) => void;
-  onSetProjection: (mode: ProjectionMode) => void;
   onFitView: () => void;
 };
 
-/** Floating view pill over the viewport: 3D / Plan · Fit · (3D only) Axon / Persp. */
+/** Floating view pill over the viewport: 3D / Plan · Fit. Projection lives on the camera gizmo. */
 export function ViewPill(p: Props) {
   const { t } = useI18n();
   const is3d = p.viewNavigation === '3d';
@@ -37,29 +35,6 @@ export function ViewPill(p: Props) {
       <button type="button" onClick={p.onFitView} title={t('toolbar.fitTitle')} data-testid="fit-view">
         {t('toolbar.fit')}
       </button>
-      {is3d ? (
-        <>
-          <span className="view-pill-sep" aria-hidden="true" />
-          <button
-            type="button"
-            className={p.projection === 'orthographic' ? 'active' : ''}
-            onClick={() => p.onSetProjection('orthographic')}
-            title={t('toolbar.axonTitle')}
-            data-testid="view-axon"
-          >
-            {t('toolbar.axon')}
-          </button>
-          <button
-            type="button"
-            className={p.projection === 'perspective' ? 'active' : ''}
-            onClick={() => p.onSetProjection('perspective')}
-            title={t('toolbar.perspTitle')}
-            data-testid="view-persp"
-          >
-            {t('toolbar.persp')}
-          </button>
-        </>
-      ) : null}
     </div>
   );
 }

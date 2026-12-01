@@ -1,5 +1,5 @@
 // Every English parameter label emitted by apex-core has RU+EN catalog entries
-// (UI-side mapping in src/ui/paramLabels.ts), plus view-cube face captions.
+// (UI-side mapping in src/ui/paramLabels.ts), plus camera-gizmo strings.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
@@ -35,8 +35,35 @@ test('core param labels are localized in EN and RU', () => {
   }
 });
 
-test('view cube faces are localized', () => {
-  for (const f of ['front', 'back', 'left', 'right', 'top', 'bottom']) {
-    assert.ok(en[`viewCube.${f}`] && ru[`viewCube.${f}`], f);
+test('camera gizmo strings are localized', () => {
+  const keys = [
+    'camera.aria',
+    'camera.topHint',
+    'camera.bottom',
+    'camera.front',
+    'camera.back',
+    'camera.corner',
+    'camera.corner.top',
+    'camera.corner.bottom',
+    'camera.corner.left',
+    'camera.corner.right',
+    'camera.corner.front',
+    'camera.corner.back',
+    'camera.left',
+    'camera.right',
+    'camera.ortho',
+    'camera.switchToOrtho',
+    'camera.switchToPerspective',
+  ];
+  for (const key of keys) {
+    assert.ok(en[key], `en missing ${key}`);
+    assert.ok(ru[key], `ru missing ${key}`);
+    assert.notEqual(en[key], ru[key], key);
   }
+  assert.match(en['camera.corner'], /\{vertical\}/);
+  assert.match(ru['camera.corner'], /\{vertical\}/);
+  assert.equal(en['viewCube.aria'], undefined);
+  assert.equal(ru['viewCube.aria'], undefined);
+  assert.equal(/family/i.test(en['camera.aria']), false);
+  assert.equal(ru['camera.aria'].includes('семейство'), false);
 });
