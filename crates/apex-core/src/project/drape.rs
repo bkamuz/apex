@@ -922,4 +922,239 @@ mod tests {
         assert!((hi[1] - lo[1] - 0.05).abs() < 1e-3);
         assert!(hi[1].abs() < 1e-2 || (hi[1] - 0.05).abs() < 1e-2);
     }
+
+    /// The park sample's ravine (`apps/web/src/ui/parkSample.ts`): rim and
+    /// relief heights, 0.5 m light and 2 m heavy contours.
+    fn park_ravine(project: &mut Project) -> ElementId {
+        const RIM: [[f64; 3]; 7] = [
+            [-26.0, -18.0, 0.35],
+            [26.0, -18.0, 0.42],
+            [28.0, 6.0, 4.6],
+            [16.0, 24.0, 5.6],
+            [-4.0, 26.0, 5.8],
+            [-26.0, 18.0, 5.1],
+            [-28.0, 2.0, 4.2],
+        ];
+        let relief = vec![
+            [-8.0, -15.2, 0.22],
+            [6.0, -15.2, 0.22],
+            [6.0, -8.6, 0.22],
+            [-8.0, -8.6, 0.22],
+            [-1.0, -14.0, 0.22],
+            [-1.0, -11.5, 0.22],
+            [-1.0, -9.2, 0.22],
+            [2.0, -12.0, 0.22],
+            [-4.0, -12.0, 0.22],
+            [0.0, -4.0, 0.16],
+            [-2.2, 4.0, 0.08],
+            [2.4, 10.0, 0.3],
+            [0.4, 16.0, 0.95],
+            [-16.0, 1.0, 3.4],
+            [-14.0, 13.0, 4.1],
+            [15.0, 2.0, 2.8],
+            [13.0, 14.0, 3.7],
+            [8.0, 7.0, 1.45],
+            [-18.0, -6.0, 2.15],
+            [18.0, -7.0, 1.7],
+            [-6.0, 21.0, 4.5],
+            [6.0, 21.0, 4.3],
+        ];
+        let rim: Vec<(f32, f32)> = RIM.iter().map(|p| (p[0] as f32, p[1] as f32)).collect();
+        let id = project
+            .create_element(
+                "apex.terrain",
+                poly(&rim),
+                ParamMap::new()
+                    .with("bottom_offset", ParamValue::Length(0.12))
+                    .with("contour_interval", ParamValue::Length(0.5))
+                    .with("major_contour_interval", ParamValue::Length(2.0))
+                    .with("smooth", ParamValue::Bool(true)),
+            )
+            .unwrap();
+        project
+            .set_slab_shape(
+                id,
+                &crate::SlabShape {
+                    z: RIM.iter().map(|p| p[2]).collect(),
+                    points: relief,
+                    creases: vec![],
+                },
+            )
+            .unwrap();
+        id
+    }
+
+    /// Constant-width ribbon around a centreline, as the park sample builds
+    /// its paths.
+    fn ribbon(center: &[(f64, f64)], half: f64) -> Vec<(f64, f64)> {
+        let mut left = Vec::new();
+        let mut right = Vec::new();
+        for i in 0..center.len() {
+            let prev = center[i.saturating_sub(1)];
+            let next = center[(i + 1).min(center.len() - 1)];
+            let (dx, dz) = (next.0 - prev.0, next.1 - prev.1);
+            let len = (dx * dx + dz * dz).sqrt().max(1e-9);
+            let (dx, dz) = (dx / len, dz / len);
+            let (x, z) = center[i];
+            left.push((x - dz * half, z + dx * half));
+            right.push((x + dz * half, z - dx * half));
+        }
+        right.reverse();
+        left.extend(right);
+        left
+    }
+
+    fn inside_ring(ring: &[(f64, f64)], x: f64, z: f64) -> bool {
+        let mut hit = false;
+        let mut j = ring.len() - 1;
+        for i in 0..ring.len() {
+            let (a, b) = (ring[i], ring[j]);
+            if (a.1 > z) != (b.1 > z) && x < (b.0 - a.0) * (z - a.1) / (b.1 - a.1) + a.0 {
+                hit = !hit;
+            }
+            j = i;
+        }
+        hit
+    }
+
+    fn ring_distance(ring: &[(f64, f64)], x: f64, z: f64) -> f64 {
+        (0..ring.len())
+            .map(|i| seg_distance(ring[i], ring[(i + 1) % ring.len()], x, z))
+            .fold(f64::INFINITY, f64::min)
+    }
+
+    fn seg_distance(a: (f64, f64), b: (f64, f64), x: f64, z: f64) -> f64 {
+        let (dx, dz) = (b.0 - a.0, b.1 - a.1);
+        let l2 = dx * dx + dz * dz;
+        let t = if l2 < 1e-18 {
+            0.0
+        } else {
+            (((x - a.0) * dx + (z - a.1) * dz) / l2).clamp(0.0, 1.0)
+        };
+        let (px, pz) = (a.0 + t * dx, a.1 + t * dz);
+        ((x - px).powi(2) + (z - pz).powi(2)).sqrt()
+    }
+
+    /// Plan start, plan end, height.
+    type LevelSeg = ((f64, f64), (f64, f64), f64);
+
+    /// Level line segments of a line buffer.
+    fn level_segs(buf: &[f32]) -> Vec<LevelSeg> {
+        buf.chunks(6)
+            .filter(|e| e.len() == 6 && (e[1] - e[4]).abs() < 1e-4)
+            .filter(|e| (e[0] - e[3]).abs() > 1e-4 || (e[2] - e[5]).abs() > 1e-4)
+            .map(|e| {
+                (
+                    (f64::from(e[0]), f64::from(e[2])),
+                    (f64::from(e[3]), f64::from(e[5])),
+                    f64::from(e[1]),
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_park_path_carries_every_terrain_isoline_that_crosses_it() {
+        let mut project = Project::new();
+        let terrain = park_ravine(&mut project);
+        const PROMENADE: [(f64, f64); 7] = [
+            (0.0, -12.0),
+            (-1.6, -6.0),
+            (2.4, -0.5),
+            (-2.6, 5.0),
+            (2.5, 10.5),
+            (-1.1, 15.0),
+            (0.6, 19.2),
+        ];
+        let ring = ribbon(&PROMENADE, 1.35);
+        let plan: Vec<(f32, f32)> = ring.iter().map(|p| (p.0 as f32, p.1 as f32)).collect();
+        let thickness = 0.04;
+        let path = project
+            .create_element(
+                "apex.site_surface",
+                poly(&plan),
+                ParamMap::new()
+                    .with("thickness", ParamValue::Length(thickness))
+                    .with("surface_kind", ParamValue::Text("path".into()))
+                    .with("placement_mode", ParamValue::Text("draped".into())),
+            )
+            .unwrap();
+        let lift = DRAPE_CLEARANCE + PATH_ON_LAWN + thickness;
+        let doc = project.document();
+        let ground = doc.get_mesh(terrain).unwrap();
+        let crust = doc.get_mesh(path).unwrap();
+
+        // Every point of a terrain isoline inside the path (clear of the
+        // outline) has the same isoline on the crust, one lift higher.
+        for (heavy, ground_buf, crust_buf) in [
+            (false, &ground.minor_edges, &crust.minor_edges),
+            (true, &ground.edges, &crust.edges),
+        ] {
+            let on_crust = level_segs(crust_buf);
+            let mut checked = 0;
+            for (a, b, y) in level_segs(ground_buf) {
+                for k in 0..=4 {
+                    let t = f64::from(k) / 4.0;
+                    let (x, z) = (a.0 + t * (b.0 - a.0), a.1 + t * (b.1 - a.1));
+                    if !inside_ring(&ring, x, z) || ring_distance(&ring, x, z) < 0.05 {
+                        continue;
+                    }
+                    checked += 1;
+                    let near = on_crust
+                        .iter()
+                        .filter(|(_, _, cy)| (cy - (y + lift)).abs() < 2e-3)
+                        .map(|(ca, cb, _)| seg_distance(*ca, *cb, x, z))
+                        .fold(f64::INFINITY, f64::min);
+                    assert!(
+                        near < 0.03,
+                        "{} isoline {y:.2} at ({x:.2}, {z:.2}) stops at the path ({near:.3} m away)",
+                        if heavy { "heavy" } else { "light" },
+                    );
+                }
+            }
+            assert!(
+                checked > 0,
+                "the ravine should cross the path with {} isolines",
+                if heavy { "heavy" } else { "light" }
+            );
+        }
+
+        // The valley floor under the V stays below the first 0.5 m step.
+        // No terrain isoline crosses it, so the crust stays blank there.
+        let level = doc.active_level_id().unwrap();
+        let floor: Vec<(f64, f64)> = (0..=20)
+            .map(|k| {
+                let t = f64::from(k) / 20.0;
+                // (-1.6, -6) → (2.4, -0.5) → (-2.6, 5): the V's two arms.
+                if t < 0.5 {
+                    let u = t * 2.0;
+                    (-1.6 + 4.0 * u, -6.0 + 5.5 * u)
+                } else {
+                    let u = (t - 0.5) * 2.0;
+                    (2.4 - 5.0 * u, -0.5 + 5.5 * u)
+                }
+            })
+            .collect();
+        for &(x, z) in &floor {
+            let h = project.topo_height_at(level, x, z, None).unwrap();
+            assert!(h < 0.45, "V floor at ({x}, {z}) is {h}, above a contour");
+        }
+        let crust_lines: Vec<_> = level_segs(&crust.minor_edges)
+            .into_iter()
+            .chain(level_segs(&crust.edges))
+            .filter(|(_, _, y)| {
+                let step = (y - lift) / 0.5;
+                (step - step.round()).abs() < 1e-3
+            })
+            .collect();
+        for &(x, z) in &floor {
+            for (a, b, y) in &crust_lines {
+                let d = seg_distance(*a, *b, x, z);
+                assert!(
+                    d > 0.6,
+                    "invented isoline {y:.2} on the V floor at ({x:.2}, {z:.2})"
+                );
+            }
+        }
+    }
 }
