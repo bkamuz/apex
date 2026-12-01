@@ -66,20 +66,15 @@
   --link: #8fc1ff; /* --link */
   --font: "Golos Text", ui-sans-serif, system-ui, "Segoe UI", sans-serif;
 
-  /*
-   * View-cube idle faces — cool chrome surfaces only (no warm olive greys).
-   * Aliases of panel tokens so accent/theme swaps stay in sync. Read by
-   * resolveViewCubeTheme() when baking WebGL face textures.
-   */
-  --view-cube-face-top: var(--chrome-scrollbar-hover); /* #4a5366 */
-  --view-cube-face-front: var(--chrome-hover); /* #343b4a */
-  --view-cube-face-right: var(--chrome-border); /* #3a4352 */
-  --view-cube-face-left: var(--chrome-border);
-  --view-cube-face-back: var(--chrome-bg-tabs); /* #22262f */
-  --view-cube-face-bottom: var(--chrome-bg-doc); /* #20252f */
-  --view-cube-edge: var(--chrome-bg-hint); /* #12141a */
-  --view-cube-label: var(--chrome-text); /* #e7e9ee */
-  --view-cube-label-halo: var(--chrome-overlay-strong);
+  /* Camera gizmo. Axis colours are the Luch dark set; accent is indigo
+     (the app accent on this theme is a neutral, too quiet on mute dots). */
+  --gizmo-stage: var(--chrome-viewport);
+  --gizmo-ink: var(--chrome-text);
+  --gizmo-mute: var(--chrome-muted);
+  --gizmo-acc: #8e95ff;
+  --gizmo-ok: #3cc4b4;
+  --gizmo-ps: #6db3ff;
+  --gizmo-bad: #ff6b5e;
 
   /* Genus editor: references, solids, cuts, nested genera, selection. */
   --genus-ref: #6aa8f0;
@@ -144,16 +139,14 @@
   --orange: #c46a10; /* --orange */
   --link: #1d5fb8; /* --link */
 
-  /* View-cube idle faces — light chrome surfaces (cool, not warm paper greys). */
-  --view-cube-face-top: var(--chrome-bg); /* #ffffff */
-  --view-cube-face-front: var(--chrome-hover); /* #e3e7ed */
-  --view-cube-face-right: var(--apex-accent-soft); /* #e2e6ed */
-  --view-cube-face-left: var(--apex-accent-soft);
-  --view-cube-face-back: var(--chrome-bg-doc); /* #eef0f3 */
-  --view-cube-face-bottom: var(--chrome-border); /* #c9d0da */
-  --view-cube-edge: var(--chrome-border);
-  --view-cube-label: var(--chrome-text); /* #14182b */
-  --view-cube-label-halo: var(--chrome-overlay-strong);
+  /* Camera gizmo. Stage matches the viewport sheet; accent is the app indigo. */
+  --gizmo-stage: var(--chrome-viewport);
+  --gizmo-ink: var(--chrome-text);
+  --gizmo-mute: var(--chrome-muted);
+  --gizmo-acc: var(--apex-accent);
+  --gizmo-ok: #12807a;
+  --gizmo-ps: #2f6fd0;
+  --gizmo-bad: #c8372d;
 
   --genus-ref: #2f7fd6;
   --genus-sketch: #c8700f;

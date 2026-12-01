@@ -1783,31 +1783,198 @@ input[type="radio"] {
   opacity: 0.75;
 }
 
-/* CAD view cube — WebGL textured faces float over the viewport (no plate). */
-.view-cube {
+/* Camera gizmo — Luch axis widget, bottom-right, left of the tool panel.
+   `right` / `bottom` are set from the panel (and the mobile menu button). */
+.camera-gizmo {
+  --stage: var(--gizmo-stage);
+  --ink: var(--gizmo-ink);
+  --mute: var(--gizmo-mute);
+  --acc: var(--gizmo-acc);
+  --ok: var(--gizmo-ok);
+  --ps: var(--gizmo-ps);
+  --bad: var(--gizmo-bad);
   position: absolute;
-  top: 12px;
-  right: 116px;
-  z-index: 6;
-  width: 128px;
-  height: 128px;
-  box-shadow: none;
-  pointer-events: auto;
-  touch-action: none;
+  right: 128px;
+  bottom: 12px;
+  z-index: 7;
+  display: grid;
+  justify-items: center;
+  isolation: isolate;
+  pointer-events: none;
   user-select: none;
   -webkit-user-select: none;
-  cursor: pointer;
-  /* Transparent container — theme only face fills via --view-cube-face-*. */
-  background: transparent;
+}
+
+.camera-gizmo[hidden] {
+  display: none;
+}
+
+.camera-axes {
+  position: relative;
+  z-index: 1;
+  width: 96px;
+  height: 96px;
+}
+
+.camera-axes [hidden] {
+  display: none;
+}
+
+.camera-axes svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.camera-axes line {
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+
+.camera-gizmo .axis-x {
+  color: var(--bad);
+}
+
+.camera-gizmo .axis-y {
+  color: var(--ok);
+}
+
+.camera-gizmo .axis-z {
+  color: var(--ps);
+}
+
+.camera-gizmo button {
   border: 0;
+  background: transparent;
+  pointer-events: auto;
+  padding: 0;
+  min-height: 0;
+  box-shadow: none;
   border-radius: 0;
 }
 
-.view-cube canvas {
-  display: block;
-  width: 128px;
-  height: 128px;
-  touch-action: none;
+.camera-gizmo button:hover:not(.active) {
+  background: transparent;
+  border-color: transparent;
+}
+
+.camera-gizmo button:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
+
+.camera-axis {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border-radius: 50%;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.camera-axis::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 3px;
+  border: 2px solid currentColor;
+  border-radius: 50%;
+  background: var(--stage);
+}
+
+.camera-axis.axis-opposite {
+  width: 22px;
+  height: 22px;
+}
+
+.camera-axis.axis-opposite::before {
+  inset: 7px;
+  background: currentColor;
+}
+
+.camera-axis:hover::before,
+.camera-axis:focus-visible::before,
+.camera-axis[aria-pressed="true"]::before {
+  box-shadow: 0 0 0 2px currentColor;
+}
+
+.camera-axis.camera-corner {
+  width: 14px;
+  height: 14px;
+  color: var(--mute);
+}
+
+.camera-corner::before {
+  inset: 4px;
+  border: 1px solid var(--stage);
+  background: currentColor;
+}
+
+.camera-corner-far::before {
+  opacity: 0.55;
+}
+
+.camera-axis.camera-corner:is(:hover, :focus-visible, [aria-pressed="true"]) {
+  color: var(--acc);
+}
+
+.camera-corner:is(:hover, :focus-visible, [aria-pressed="true"])::before {
+  opacity: 1;
+}
+
+.camera-projection {
+  position: relative;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border-radius: 5px;
+  color: var(--ink);
+}
+
+.camera-projection:hover {
+  color: var(--acc);
+  background: transparent;
+  border-color: transparent;
+}
+
+.camera-projection-glyph {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+}
+
+.camera-projection svg {
+  width: 26px;
+  height: 26px;
+}
+
+.projection-icon .pj-rest,
+.projection-icon.at-rest .pj-live {
+  display: none;
+}
+
+.projection-icon.at-rest .pj-rest {
+  display: inline;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .projection-icon .pj-live {
+    display: none;
+  }
+
+  .projection-icon .pj-rest {
+    display: inline;
+  }
 }
 
 .inspector-body {
@@ -2007,13 +2174,6 @@ input[type="radio"] {
     max-width: calc(100% - 88px);
   }
 
-  .view-cube {
-    top: 6px;
-    right: 108px;
-    width: 96px;
-    height: 96px;
-  }
-
   .context-bar--float {
     right: 88px;
   }
@@ -2024,11 +2184,6 @@ input[type="radio"] {
 
   .tool-type-label {
     display: none;
-  }
-
-  .view-cube canvas {
-    width: 96px;
-    height: 96px;
   }
 
   .mobile-menu-fab {

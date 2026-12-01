@@ -148,7 +148,7 @@ import type {
   SlabShapeInfoDto,
 } from './types';
 import { GridAxisLabels } from './ui/GridAxisLabels';
-import { ViewCube } from './ui/ViewCube';
+import { CameraGizmo } from './ui/CameraGizmo';
 import { ViewPill } from './ui/ViewPill';
 import { SettingsMenu } from './ui/SettingsMenu';
 import { LevelList } from './ui/LevelList';
@@ -4267,15 +4267,15 @@ export default function App() {
                 onPointerCancel={onCanvasPointerUp}
                 onPointerLeave={onCanvasPointerLeave}
               />
-              <ViewCube
+              <CameraGizmo
                 renderer={ready ? rendererRef.current : null}
                 visible={ready && viewNavigation === '3d'}
+                projection={projection}
+                onSetProjection={setProjectionMode}
               />
               <ViewPill
                 viewNavigation={viewNavigation}
-                projection={projection}
                 onSetViewNavigation={setViewNavigationMode}
-                onSetProjection={setProjectionMode}
                 onFitView={fitView}
               />
             </>
