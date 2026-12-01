@@ -11,6 +11,7 @@ import {
   setVoid,
   isVoid,
   nearestRef,
+  roundRectPoints,
   sketchLoops,
   snapPoint,
   solidKind,
@@ -137,6 +138,29 @@ test('ref renames reach formulas and the axis; users include locked shapes', () 
   const r2 = renameRef(draft, 'right', 'r');
   const b = r2.body[0];
   assert.ok(b.item === 'solid' && b.shape === 'box' && b.max[0] === 'ref.r');
+});
+
+test('a rounded rectangle eases the corners and stays closed', () => {
+  const r = sketchLoops([{ kind: 'round_rect', a: [0, 0], b: [1, 0.6], radius: 0.1 }], {});
+  assert.equal(r.ok, true);
+  if (!r.ok) return;
+  const loop = r.loops[0];
+  assert.ok(loop.length > 8);
+  assert.ok(loop.every((p) => p[0] >= -1e-6 && p[0] <= 1 + 1e-6 && p[1] >= -1e-6 && p[1] <= 0.6 + 1e-6));
+  assert.ok(!loop.some((p) => Math.hypot(p[0], p[1]) < 0.02));
+  assert.ok(loop.some((p) => Math.abs(p[0]) < 1e-6 && Math.abs(p[1] - 0.1) < 1e-6));
+  const sharp = sketchLoops([{ kind: 'round_rect', a: [0, 0], b: [1, 0.6], radius: 0 }], {});
+  assert.ok(sharp.ok && sharp.loops[0].length === 4);
+  assert.equal(roundRectPoints([0, 0], [1, 0.6], 0).length, 4);
+});
+
+test('new sketches shade smooth, and a revolution starts at 32 segments', () => {
+  const ext = newSketchShape('extrude_1', 'extrude', 'front', [{ kind: 'rect', a: [0, 0], b: [1, 1] }], undefined);
+  assert.ok(ext.shape === 'prism' && ext.smooth === true);
+  const rev = newSketchShape('revolve_1', 'revolve', 'front', [{ kind: 'rect', a: [0.1, 0], b: [0.2, 1] }], 'axis');
+  assert.ok(rev.shape === 'revolve' && rev.smooth === true && rev.segments === 32);
+  const sw = newSketchShape('sweep_1', 'sweep', 'front', [{ kind: 'circle', c: [0, 0], r: 0.02 }], 'path');
+  assert.ok(sw.shape === 'sweep' && sw.smooth === true);
 });
 
 test('revolve and sweep default to the nearest axis / path start', () => {

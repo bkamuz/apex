@@ -63,6 +63,19 @@ function RefBound(props: {
 
 const KIND_KEY: Record<SolidKind, string> = { extrude: 'extrude', revolve: 'revolve', sweep: 'sweep', box: 'box' };
 
+function SmoothField(props: { on: boolean; onChange: (on: boolean) => void }) {
+  const { t } = useI18n();
+  return (
+    <>
+      <label className="genus-check">
+        <input type="checkbox" checked={props.on} data-testid="genus-solid-smooth" onChange={(e) => props.onChange(e.target.checked)} />
+        <span>{t('genusEditor.solid.smooth')}</span>
+      </label>
+      <p className="genus-props-note">{t('genusEditor.solid.smoothHint')}</p>
+    </>
+  );
+}
+
 /** Properties of an authored solid / void: kind, material, visibility, shape fields, sketch, delete. */
 /**
  * What a cut cuts: the host it is inserted into, intersecting neighbours
@@ -170,6 +183,7 @@ export function GenusSolidForm(props: {
               </span>
             </div>
           ))}
+          <SmoothField on={Boolean(item.smooth)} onChange={(on) => set({ smooth: on || undefined })} />
         </>
       );
     }
@@ -222,25 +236,63 @@ export function GenusSolidForm(props: {
             </span>
           </div>
           {!axes.length ? <p className="genus-props-note is-warn">{t('genusEditor.sketch.note.noAxis')}</p> : null}
+          <label className="genus-field">
+            <span className="genus-field-k">{t('genusEditor.solid.segments')}</span>
+            <span className="genus-field-v">
+              <input
+                className="genus-cell-input"
+                type="number"
+                min={3}
+                max={128}
+                step={1}
+                data-testid="genus-solid-segments"
+                aria-label={t('genusEditor.solid.segments')}
+                value={item.segments ?? 24}
+                onChange={(e) => {
+                  const n = Math.round(Number(e.target.value));
+                  if (Number.isFinite(n)) set({ segments: Math.min(128, Math.max(3, n)) });
+                }}
+              />
+            </span>
+          </label>
+          <SmoothField on={Boolean(item.smooth)} onChange={(on) => set({ smooth: on || undefined })} />
         </>
       );
     }
     if (item.shape === 'sweep') {
       const paths = pathRefs(props.refs);
       return (
-        <label className="genus-field">
-          <span className="genus-field-k">{t('genusEditor.solid.path')}</span>
-          <span className="genus-field-v">
-            <select data-testid="genus-solid-path" value={item.along ?? ''} onChange={(e) => set({ along: e.target.value || undefined })}>
-              {!item.along ? <option value="">—</option> : null}
-              {paths.map((r) => (
-                <option key={r.id} value={r.id}>
-                  {r.id}
-                </option>
-              ))}
-            </select>
-          </span>
-        </label>
+        <>
+          <label className="genus-field">
+            <span className="genus-field-k">{t('genusEditor.solid.path')}</span>
+            <span className="genus-field-v">
+              <select data-testid="genus-solid-path" value={item.along ?? ''} onChange={(e) => set({ along: e.target.value || undefined })}>
+                {!item.along ? <option value="">—</option> : null}
+                {paths.map((r) => (
+                  <option key={r.id} value={r.id}>
+                    {r.id}
+                  </option>
+                ))}
+              </select>
+            </span>
+          </label>
+          <div className="genus-field">
+            <span className="genus-field-k">{t('genusEditor.solid.bend')}</span>
+            <span className="genus-field-v">
+              <CoordInput
+                value={item.bend}
+                known={known}
+                values={props.values}
+                allowEmpty
+                testId="genus-solid-bend"
+                ariaLabel={t('genusEditor.solid.bend')}
+                onCommit={(f) => set({ bend: f })}
+              />
+            </span>
+          </div>
+          <p className="genus-props-note">{t('genusEditor.solid.bendHint')}</p>
+          <SmoothField on={Boolean(item.smooth)} onChange={(on) => set({ smooth: on || undefined })} />
+        </>
       );
     }
     if (item.shape === 'box') {
@@ -397,7 +449,7 @@ export function GenusSketchForm(props: {
         <div className="genus-sketch-draw">
           <div className="genus-sketch-sub">{t('genusEditor.sketch.draw')}</div>
           <span className="genus-seg-mini genus-sketch-tools" role="group" aria-label={t('genusEditor.sketch.draw')}>
-            {(['line', 'arc', 'rect', 'circle'] as SketchTool[]).map((tool) => (
+            {(['line', 'arc', 'rect', 'round_rect', 'circle'] as SketchTool[]).map((tool) => (
               <button key={tool} type="button" className={props.tool === tool ? 'is-active' : ''} aria-pressed={props.tool === tool} data-testid={`genus-sketch-tool-${tool}`} onClick={() => props.onTool(tool)}>
                 {t(`genusEditor.sketch.tool.${tool}`)}
               </button>
@@ -456,6 +508,8 @@ export function GenusSketchForm(props: {
                   <CoordInput value={it.r} known={props.known} values={props.values} testId={`genus-sketch-r-${i}`} ariaLabel={t('genusEditor.sketch.radius')} onCommit={(f) => f !== undefined && props.onItem(i, { ...it, r: f })} />
                 ) : it.kind === 'arc' ? (
                   <CoordInput value={it.bulge} known={props.known} values={props.values} unit="none" testId={`genus-sketch-bulge-${i}`} ariaLabel={t('genusEditor.sketch.bulge')} onCommit={(f) => f !== undefined && props.onItem(i, { ...it, bulge: f })} />
+                ) : it.kind === 'round_rect' ? (
+                  <CoordInput value={it.radius} known={props.known} values={props.values} testId={`genus-sketch-radius-${i}`} ariaLabel={t('genusEditor.sketch.radius')} onCommit={(f) => f !== undefined && props.onItem(i, { ...it, radius: f })} />
                 ) : null}
                 <button type="button" className="genus-btn is-small" aria-label={t('genusEditor.sketch.removeItem')} title={t('genusEditor.sketch.removeItem')} onClick={() => props.onRemoveItem(i)}>
                   ×

@@ -1,5 +1,5 @@
 /**
- * Genus editor: sketches (lines, arcs, rectangles, circles drawn in a view)
+ * Genus editor: sketches (lines, arcs, rectangles, rounded rectangles, circles drawn in a view)
  * and the solids built from them — extrude, revolve, sweep — plus boxes.
  * Pure (no React / WASM); unit tested.
  *
@@ -17,7 +17,7 @@ import type { OrthoView, P2 } from './projection.ts';
 export const REF_PREFIX = 'ref.';
 
 export type SolidKind = 'extrude' | 'revolve' | 'sweep' | 'box';
-export type SketchTool = 'line' | 'arc' | 'rect' | 'circle';
+export type SketchTool = 'line' | 'arc' | 'rect' | 'round_rect' | 'circle';
 
 /** Sketch plane normal of a view (the axis into the screen). */
 export function viewNormal(view: OrthoView): GenusAxis {
@@ -106,6 +106,39 @@ export function arcPoints(a: P2, b: P2, bulge: number): P2[] {
   return out;
 }
 
+/**
+ * Closed rounded rectangle. Corner arcs step by about 12°. The radius is
+ * clamped to half the shorter side; a non-positive radius is a sharp rectangle.
+ * Same walk as `round_rect_points` in the core.
+ */
+export function roundRectPoints(a: P2, b: P2, radius: number): P2[] {
+  const x0 = Math.min(a[0], b[0]);
+  const x1 = Math.max(a[0], b[0]);
+  const y0 = Math.min(a[1], b[1]);
+  const y1 = Math.max(a[1], b[1]);
+  const w = x1 - x0;
+  const h = y1 - y0;
+  const r = Math.min(Math.max(radius, 0), w * 0.5, h * 0.5);
+  if (r < TOL) return [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+  const step = (12 * Math.PI) / 180;
+  const corners: [P2, number, number][] = [
+    [[x0 + r, y0 + r], Math.PI, 1.5 * Math.PI],
+    [[x1 - r, y0 + r], 1.5 * Math.PI, 2 * Math.PI],
+    [[x1 - r, y1 - r], 0, 0.5 * Math.PI],
+    [[x0 + r, y1 - r], 0.5 * Math.PI, Math.PI],
+  ];
+  const pts: P2[] = [];
+  for (const [c, a0, a1] of corners) {
+    const sweep = a1 - a0;
+    const n = Math.max(1, Math.ceil(sweep / step));
+    for (let i = 0; i <= n; i++) {
+      const t = a0 + (sweep * i) / n;
+      pts.push([c[0] + r * Math.cos(t), c[1] + r * Math.sin(t)]);
+    }
+  }
+  return pts;
+}
+
 export function circlePoints(c: P2, r: number, n = 32): P2[] {
   return Array.from({ length: n }, (_, i) => {
     const t = (2 * Math.PI * i) / n;
@@ -174,6 +207,13 @@ export function sketchLoops(items: GenusSketchItemDto[], values: Record<string, 
       if (bad([...c, r])) return { ok: false, issue: { code: 'formula' } };
       if (r < TOL) return { ok: false, issue: { code: 'zero', at: c } };
       loops.push(circlePoints(c, r));
+    } else if (it.kind === 'round_rect') {
+      const a = ev2(it.a, values);
+      const b = ev2(it.b, values);
+      const radius = evalFormula(it.radius, values);
+      if (bad([...a, ...b, radius])) return { ok: false, issue: { code: 'formula' } };
+      if (Math.abs(a[0] - b[0]) < TOL || Math.abs(a[1] - b[1]) < TOL) return { ok: false, issue: { code: 'zero', at: a } };
+      loops.push(roundRectPoints(a, b, radius));
     } else {
       const a = ev2(it.a, values);
       const b = ev2(it.b, values);
@@ -239,6 +279,9 @@ export function sketchPaths(view: OrthoView, items: GenusSketchItemDto[], values
       return { pts: [a, [b[0], a[1]] as P2, b, [a[0], b[1]] as P2].map(v), closed: true };
     }
     if (it.kind === 'circle') return { pts: circlePoints(ev2(it.c, values), evalFormula(it.r, values)).map(v), closed: true };
+    if (it.kind === 'round_rect') {
+      return { pts: roundRectPoints(ev2(it.a, values), ev2(it.b, values), evalFormula(it.radius, values)).map(v), closed: true };
+    }
     const a = ev2(it.a, values);
     const b = ev2(it.b, values);
     const pts = it.kind === 'arc' ? [...arcPoints(a, b, evalFormula(it.bulge, values)), b] : [a, b];
@@ -431,9 +474,10 @@ export function newSketchShape(
   ref: string | undefined,
 ): ShapeItem {
   const normal = viewNormal(view);
-  if (kind === 'extrude') return { id, item: 'solid', shape: 'prism', normal, sketch, depth: [...DEFAULT_DEPTH] };
-  if (kind === 'revolve') return { id, item: 'solid', shape: 'revolve', normal, sketch, axis: ref, angle: 360 };
-  return { id, item: 'solid', shape: 'sweep', normal, sketch, along: ref };
+  // New solids shade smooth. Omitted `smooth` stays off, so older genera keep flat faces.
+  if (kind === 'extrude') return { id, item: 'solid', shape: 'prism', normal, sketch, depth: [...DEFAULT_DEPTH], smooth: true };
+  if (kind === 'revolve') return { id, item: 'solid', shape: 'revolve', normal, sketch, axis: ref, angle: 360, segments: 32, smooth: true };
+  return { id, item: 'solid', shape: 'sweep', normal, sketch, along: ref, smooth: true };
 }
 
 /** Replace the sketch of an authored shape (re-entered sketch). */
