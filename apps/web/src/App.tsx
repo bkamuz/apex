@@ -163,6 +163,7 @@ import {
   clampSidebarWidth,
   loadSidebarPrefs,
   saveSidebarPrefs,
+  SIDEBAR_DEFAULT,
   type SidebarPrefs,
   type SidebarTab,
 } from './ui/sidebarPrefs';
@@ -4154,7 +4155,7 @@ export default function App() {
             aria-label={t('sidebar.resize')}
             data-testid="sidebar-resize"
             onPointerDown={startSidebarResize}
-            onDoubleClick={() => updateSidebar({ width: 248 })}
+            onDoubleClick={() => updateSidebar({ width: SIDEBAR_DEFAULT.width })}
           />
           <ProjectBrowser
             key={browserEpoch}
