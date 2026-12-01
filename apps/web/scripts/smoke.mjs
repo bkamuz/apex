@@ -225,6 +225,68 @@ async function toolbarHasTool(name) {
 console.log('\n[1] floating tool panel by geometric type');
 check('ribbon is gone', (await page.locator('.tools-tabs, .tools-bar').count()) === 0);
 check('tool panel is floating over the viewport', (await page.getByTestId('tool-panel').count()) === 1);
+
+function overlaps(a, b) {
+  return a.left < b.right - 1 && a.right > b.left + 1 && a.top < b.bottom - 1 && a.bottom > b.top + 1;
+}
+const chromeBox = async (sel) =>
+  page.locator(sel).evaluate((el) => {
+    const r = el.getBoundingClientRect();
+    return { top: r.top, left: r.left, right: r.right, bottom: r.bottom, width: r.width, height: r.height };
+  });
+const canvasBox = await chromeBox('[data-testid="viewport-canvas"]');
+const pillBox = await chromeBox('[data-testid="view-controls"]');
+const panelBox = await chromeBox('[data-testid="tool-panel"]');
+const railBox = await chromeBox('.tool-panel-rail');
+const statusBox = await chromeBox('[data-testid="statusbar"]');
+const contextBox = await chromeBox('[data-testid="context-bar"]');
+const pillMid = (pillBox.left + pillBox.right) / 2;
+const canvasMid = (canvasBox.left + canvasBox.right) / 2;
+check(
+  'view pill is centered at the top of the canvas',
+  Math.abs(pillMid - canvasMid) < 48 &&
+    pillBox.top >= canvasBox.top - 1 &&
+    pillBox.top < canvasBox.top + 96 &&
+    pillBox.bottom < canvasBox.top + canvasBox.height * 0.4,
+  `pill top ${pillBox.top} canvas top ${canvasBox.top}`,
+);
+check(
+  'view pill does not cover the context strip',
+  pillBox.top >= contextBox.bottom - 2,
+  `pill ${pillBox.top} context ${contextBox.bottom}`,
+);
+check(
+  'tool panel sits on the bottom of the canvas',
+  railBox.top > canvasBox.top + canvasBox.height * 0.55 && railBox.bottom <= canvasBox.bottom + 1 && railBox.bottom > canvasBox.bottom - 96,
+  `rail ${railBox.top}-${railBox.bottom} canvas ${canvasBox.bottom}`,
+);
+check(
+  'tool panel stays above the status bar',
+  panelBox.bottom <= statusBox.top + 1,
+  `panel ${panelBox.bottom} status ${statusBox.top}`,
+);
+const startedIn3d = (await page.getByTestId('camera-gizmo').count()) === 1;
+if (!startedIn3d) {
+  await page.getByTestId('view-3d').click();
+  await page.waitForSelector('[data-testid="camera-gizmo"]');
+}
+const gizmoBox = await chromeBox('[data-testid="camera-gizmo"]');
+const gizmoCanvas = await chromeBox('[data-testid="viewport-canvas"]');
+const gizmoRail = await chromeBox('.tool-panel-rail');
+const gizmoStatus = await chromeBox('[data-testid="statusbar"]');
+check(
+  'gizmo sits near the canvas right edge',
+  gizmoCanvas.right - gizmoBox.right <= 20 && gizmoBox.right <= gizmoCanvas.right + 1,
+  `gap ${gizmoCanvas.right - gizmoBox.right}`,
+);
+check('gizmo does not cover the tool bar', !overlaps(gizmoBox, gizmoRail));
+check('gizmo does not cover the status bar', gizmoBox.bottom <= gizmoStatus.top + 1);
+check('gizmo stays inside the canvas', gizmoBox.bottom <= gizmoCanvas.bottom + 1 && gizmoBox.top >= gizmoCanvas.top);
+if (!startedIn3d) {
+  await page.getByTestId('view-plan').click();
+  await page.waitForTimeout(150);
+  check('plan hides the gizmo', (await page.getByTestId('camera-gizmo').count()) === 0);
+}
 for (const [id, label] of [
   ['select', 'Select'],
   ['linear', 'Linear'],
@@ -240,6 +302,20 @@ for (const [id, label] of [
 check('modify hidden without a selection', (await page.getByTestId('tool-type-modify').count()) === 0);
 
 await openType('linear');
+const flyBox = await page.getByTestId('tool-flyout').boundingBox();
+const railAfter = await page.locator('.tool-panel-rail').boundingBox();
+const view = page.viewportSize();
+check(
+  'type flyout opens upward and stays on screen',
+  !!flyBox &&
+    !!railAfter &&
+    flyBox.y + flyBox.height <= railAfter.y + 2 &&
+    flyBox.y >= 0 &&
+    flyBox.x >= -1 &&
+    !!view &&
+    flyBox.x + flyBox.width <= view.width + 1,
+  flyBox ? `x ${Math.round(flyBox.x)} y ${Math.round(flyBox.y)} h ${Math.round(flyBox.height)} rail ${Math.round(railAfter?.y ?? -1)}` : 'missing',
+);
 const linearTools = await flyoutLabels();
 console.log('  linear:', linearTools.join(' | '));
 for (const expected of ['Wall', 'Beam', 'Stair', 'Pipe', 'Duct', 'Cable tray']) {

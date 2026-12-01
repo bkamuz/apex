@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type Ref } from 'react';
 import { tabDisplayLabel, toolDisplayLabel, toolDisplayTitle, useI18n } from '../../i18n';
 import type { Tool, ToolGeometry, ToolIconName } from '../../tools/Tool';
 import { ApexIcons } from '../../tools/icons';
@@ -6,6 +6,7 @@ import { shortcutForCommand } from '../shortcuts';
 import { ToolIconGlyph } from '../ToolIcon';
 import { buildToolPanel, showModifyPanel, type ToolPanelGroup, type ToolPanelSection } from './buildToolPanel';
 import { registerToolPanelEscape } from './escape';
+import { flyoutOffsetPx } from './flyoutPlace';
 import { loadToolPanelCollapsed, loadToolPanelType, saveToolPanelCollapsed, saveToolPanelType } from './prefs';
 
 export interface FloatingToolPanelProps {
@@ -99,6 +100,8 @@ function Flyout({
   onActivate,
   onClose,
   extra,
+  style,
+  flyoutRef,
 }: {
   section: ToolPanelSection;
   label: string;
@@ -106,12 +109,16 @@ function Flyout({
   onActivate: (id: string) => void;
   onClose: () => void;
   extra?: ReactNode;
+  style?: CSSProperties;
+  flyoutRef?: Ref<HTMLDivElement>;
 }) {
   const { t } = useI18n();
   const showHeads = section.groups.some((group) => group.id !== '') || section.groups.length > 1;
   return (
     <div
+      ref={flyoutRef}
       className="tool-flyout"
+      style={style}
       role="menu"
       aria-label={label}
       data-testid="tool-flyout"
@@ -170,8 +177,8 @@ function FlyoutGroup({
 }
 
 /**
- * Vertical tool panel floating on the right edge of the viewport.
- * The first level is geometric type; a click opens that type's tools to the left,
+ * Tool bar along the bottom of the viewport.
+ * The first level is geometric type; a click opens that type's tools upward,
  * grouped by discipline. Modify appears only with a selection.
  */
 export function FloatingToolPanel({
@@ -190,6 +197,9 @@ export function FloatingToolPanel({
   const [openType, setOpenType] = useState<ToolGeometry | null>(null);
   const typeFromPointer = useRef(false);
   const [remembered, setRemembered] = useState<ToolGeometry | null>(() => loadToolPanelType(storage));
+  const panelRef = useRef<HTMLDivElement>(null);
+  const flyoutRef = useRef<HTMLDivElement>(null);
+  const [flyoutLeft, setFlyoutLeft] = useState(0);
 
   const sections = useMemo(() => {
     const list = [...model.types];
@@ -240,6 +250,30 @@ export function FloatingToolPanel({
     if (openType && !sections.some((section) => section.id === openType)) setOpenType(null);
   }, [openType, sections]);
 
+  useLayoutEffect(() => {
+    if (!openType || collapsed) return;
+    const placeFlyout = () => {
+      const panel = panelRef.current;
+      const flyout = flyoutRef.current;
+      if (!panel || !flyout) return;
+      const button = panel.querySelector<HTMLElement>(`[data-testid="tool-type-${openType}"]`);
+      if (!button) return;
+      const panelRect = panel.getBoundingClientRect();
+      const buttonRect = button.getBoundingClientRect();
+      setFlyoutLeft(
+        flyoutOffsetPx(buttonRect.left - panelRect.left, buttonRect.width, flyout.offsetWidth, panelRect.width),
+      );
+    };
+    placeFlyout();
+    const observer = new ResizeObserver(placeFlyout);
+    if (panelRef.current) observer.observe(panelRef.current);
+    window.addEventListener('resize', placeFlyout);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('resize', placeFlyout);
+    };
+  }, [openType, collapsed, sections]);
+
   const toggleCollapsed = () => {
     setCollapsed((value) => {
       const next = !value;
@@ -253,6 +287,7 @@ export function FloatingToolPanel({
 
   return (
     <div
+      ref={panelRef}
       className={`tool-panel${collapsed ? ' is-collapsed' : ''}`}
       data-testid="tool-panel"
       data-collapsed={collapsed ? 'true' : 'false'}
@@ -266,6 +301,8 @@ export function FloatingToolPanel({
           onActivate={onActivateTool}
           onClose={() => setOpenType(null)}
           extra={openSection.id === 'modify' ? modifyExtra : undefined}
+          flyoutRef={flyoutRef}
+          style={{ left: flyoutLeft }}
         />
       ) : null}
       <div className="tool-panel-rail" role="toolbar" aria-label={t('toolPanel.types')}>
@@ -278,7 +315,7 @@ export function FloatingToolPanel({
             aria-label={t('toolPanel.expand')}
             onClick={toggleCollapsed}
           >
-            ‹
+            ▴
           </button>
         ) : (
           <>
@@ -333,7 +370,7 @@ export function FloatingToolPanel({
               aria-label={t('toolPanel.collapse')}
               onClick={toggleCollapsed}
             >
-              ›
+              ▾
             </button>
           </>
         )}

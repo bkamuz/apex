@@ -2,7 +2,7 @@ import { resolveToolGeometry } from '../../plugins/toolGeometry';
 import type { Tool, ToolGeometry } from '../../tools/Tool';
 import { resolveToolTab } from '../../tools/tabs';
 
-/** First-level types, top to bottom. Modify is separate and selection-only. */
+/** First-level types, left to right on the bottom bar. Modify is separate and selection-only. */
 export const PANEL_TYPE_ORDER: readonly Exclude<ToolGeometry, 'modify'>[] = [
   'select',
   'linear',

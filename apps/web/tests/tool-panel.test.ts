@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { buildToolPanel, showModifyPanel } from '../src/ui/toolPanel/buildToolPanel.ts';
+import { flyoutOffsetPx } from '../src/ui/toolPanel/flyoutPlace.ts';
 import { resolveToolGeometry } from '../src/plugins/toolGeometry.ts';
 import { loadToolPanelCollapsed, loadToolPanelType, saveToolPanelType } from '../src/ui/toolPanel/prefs.ts';
 import type { Tool, ToolGeometry } from '../src/tools/Tool.ts';
@@ -107,6 +108,13 @@ test('built-ins land on geometric types, fence and pitched roof stay off the pan
   assert.equal(showModifyPanel(0, 'select', tools), false);
   assert.equal(showModifyPanel(1, 'select', tools), true);
   assert.equal(showModifyPanel(0, 'apex.move', tools), true);
+});
+
+test('an upward flyout stays above its button and inside the panel', () => {
+  assert.equal(flyoutOffsetPx(200, 72, 248, 800), 112);
+  assert.equal(flyoutOffsetPx(0, 40, 248, 800), 0);
+  assert.equal(flyoutOffsetPx(700, 72, 248, 800), 552);
+  assert.equal(flyoutOffsetPx(10, 40, 300, 280), 0);
 });
 
 test('a user point genus without a map entry still gets a type from placement', () => {
