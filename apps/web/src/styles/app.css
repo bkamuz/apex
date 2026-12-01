@@ -1787,7 +1787,7 @@ input[type="radio"] {
 
 /* Camera gizmo — Luch axis widget, 12px from the canvas corner.
    JS lifts it above bottom chrome (status bar, mobile menu, and the tool
-   panel when that panel sits on the bottom). It does not track the panel's
+   rail when that rail reaches the corner). It does not track the rail's
    left edge. */
 .camera-gizmo {
   --stage: var(--gizmo-stage);
@@ -2179,11 +2179,26 @@ input[type="radio"] {
   }
 
   .context-bar--float {
+    right: 8px;
+  }
+
+  .tool-panel {
+    top: auto;
+    bottom: 8px;
+    left: 8px;
+    /* Leave the menu button its corner. */
     right: 88px;
   }
 
   .tool-panel-rail {
-    width: 72px;
+    width: auto;
+    max-width: 100%;
+  }
+
+  .tool-type-btn {
+    min-width: 44px;
+    min-height: 44px;
+    padding: 4px;
   }
 
   .tool-type-label {
@@ -3075,7 +3090,8 @@ input.is-invalid { border-color: var(--danger) !important; outline: 1px solid va
 }
 .view-pill {
   position: absolute;
-  top: 86px;
+  /* Just under the context strip, still at the top of the canvas. */
+  top: 48px;
   left: 50%;
   transform: translateX(-50%);
   z-index: 5;
@@ -3117,17 +3133,16 @@ input.is-invalid { border-color: var(--danger) !important; outline: 1px solid va
   margin: 0 2px;
 }
 
-/* Floating geometric tool panel — right edge of the viewport, left of the inspector. */
+/* Tool bar along the bottom of the viewport. The flyout hangs above the rail. */
 .tool-panel {
   position: absolute;
   z-index: 8;
-  /* 12px below the view-tab strip, so Save / Export stay clickable. */
-  top: 42px;
+  left: 12px;
   right: 12px;
+  bottom: 12px;
   display: flex;
-  flex-direction: row;
-  align-items: flex-start;
-  max-height: calc(100% - 24px);
+  flex-direction: column;
+  align-items: center;
   pointer-events: none;
 }
 
@@ -3138,17 +3153,20 @@ input.is-invalid { border-color: var(--danger) !important; outline: 1px solid va
 }
 
 .tool-panel-rail {
-  width: 92px;
+  width: max-content;
+  max-width: 100%;
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
+  align-items: stretch;
   gap: 2px;
-  padding: 6px;
+  padding: 4px;
   background: var(--chrome-bg);
   color: var(--chrome-text);
   border-radius: 10px;
   box-shadow: 0 10px 28px var(--chrome-shadow), 0 0 0 1px var(--chrome-line);
-  overflow: auto;
-  max-height: calc(100vh - 80px);
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: thin;
 }
 
 .tool-panel.is-collapsed .tool-panel-rail {
@@ -3163,7 +3181,10 @@ input.is-invalid { border-color: var(--danger) !important; outline: 1px solid va
   align-items: center;
   justify-content: center;
   gap: 2px;
-  width: 100%;
+  width: auto;
+  flex: 0 0 auto;
+  min-width: 68px;
+  max-width: 92px;
   min-height: 52px;
   padding: 6px 4px;
   border: 0;
@@ -3176,7 +3197,10 @@ input.is-invalid { border-color: var(--danger) !important; outline: 1px solid va
 }
 
 .tool-panel-collapse {
-  min-height: 28px;
+  min-width: 28px;
+  max-width: 28px;
+  min-height: 0;
+  align-self: stretch;
   font-size: 14px;
   color: var(--chrome-muted);
 }
@@ -3197,8 +3221,8 @@ input.is-invalid { border-color: var(--danger) !important; outline: 1px solid va
 }
 
 .tool-type-btn--modify {
-  margin-top: 4px;
-  box-shadow: inset 0 1px 0 var(--chrome-line);
+  margin-left: 4px;
+  box-shadow: inset 1px 0 0 var(--chrome-line);
 }
 
 .tool-type-btn--modify.is-open,
@@ -3215,15 +3239,18 @@ input.is-invalid { border-color: var(--danger) !important; outline: 1px solid va
 }
 
 .tool-flyout {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 0;
   width: 248px;
-  margin-right: 8px;
+  margin: 0;
   padding: 6px;
   background: var(--chrome-bg);
   color: var(--chrome-text);
   border-radius: 10px;
   box-shadow: 0 10px 28px var(--chrome-shadow), 0 0 0 1px var(--chrome-line);
   overflow: auto;
-  max-height: calc(100vh - 80px);
+  max-height: min(440px, calc(100vh - 200px));
 }
 
 .tool-flyout-discipline {
@@ -3328,8 +3355,7 @@ input.is-invalid { border-color: var(--danger) !important; outline: 1px solid va
   z-index: 6;
   top: 42px;
   left: 12px;
-  /* Stop at the tool rail so the hint can ellipsize instead of growing the bar. */
-  right: 116px;
+  right: 12px;
   width: auto;
   max-width: none;
   min-height: 32px;
@@ -3337,17 +3363,6 @@ input.is-invalid { border-color: var(--danger) !important; outline: 1px solid va
   border-radius: 10px;
   background: var(--chrome-bg);
   box-shadow: 0 8px 24px var(--chrome-shadow), 0 0 0 1px var(--chrome-line);
-}
-
-@media (max-width: 640px) {
-  .context-bar--float {
-    right: 88px;
-    max-width: none;
-  }
-
-  .tool-panel {
-    top: 40px;
-  }
 }
 
 .palette-open-btn {

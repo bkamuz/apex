@@ -166,15 +166,17 @@ export function CameraGizmo({ renderer, visible, projection, onSetProjection }: 
     };
   }, [renderer, visible]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const gizmo = rootRef.current;
     if (!gizmo || !visible) return;
     const place = () => {
       const host = gizmo.offsetParent instanceof HTMLElement ? gizmo.offsetParent : null;
       if (!host) return;
       const hostRect = host.getBoundingClientRect();
-      const panelEl = document.querySelector<HTMLElement>('.tool-panel');
-      const panel = panelEl && panelEl.getClientRects().length > 0 ? panelEl.getBoundingClientRect() : null;
+      // The panel wrapper spans the canvas so a flyout can clamp. The visible
+      // bar is the rail; a centered rail leaves the corner free.
+      const railEl = document.querySelector<HTMLElement>('.tool-panel-rail');
+      const rail = railEl && railEl.getClientRects().length > 0 ? railEl.getBoundingClientRect() : null;
       const fabEl = document.querySelector<HTMLElement>('.mobile-menu-fab');
       const fab = fabEl && fabEl.getClientRects().length > 0 ? fabEl.getBoundingClientRect() : null;
       const statusEl = document.querySelector<HTMLElement>('[data-testid="statusbar"]');
@@ -182,7 +184,7 @@ export function CameraGizmo({ renderer, visible, projection, onSetProjection }: 
       const placed = placeCameraGizmo(
         hostRect,
         { width: gizmo.offsetWidth || 96, height: gizmo.offsetHeight || 128 },
-        panel,
+        rail,
         fab,
         12,
         status,
@@ -194,15 +196,15 @@ export function CameraGizmo({ renderer, visible, projection, onSetProjection }: 
     const observer = new ResizeObserver(place);
     observer.observe(gizmo);
     if (gizmo.offsetParent instanceof HTMLElement) observer.observe(gizmo.offsetParent);
-    const panel = document.querySelector('.tool-panel');
-    if (panel) observer.observe(panel);
+    const railWatch = document.querySelector('.tool-panel-rail');
+    if (railWatch) observer.observe(railWatch);
     const wrap = gizmo.closest('.viewport-wrap');
     if (wrap) observer.observe(wrap);
     const status = document.querySelector('[data-testid="statusbar"]');
     if (status) observer.observe(status);
     // Position-only changes (the panel moving to the bottom) do not resize.
     const mutations = new MutationObserver(place);
-    if (panel) mutations.observe(panel, { attributes: true, attributeFilter: ['class', 'style'] });
+    if (railWatch) mutations.observe(railWatch, { attributes: true, attributeFilter: ['class', 'style'] });
     window.addEventListener('resize', place);
     return () => {
       observer.disconnect();
