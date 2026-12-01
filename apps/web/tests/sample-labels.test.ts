@@ -48,6 +48,19 @@ test('every sample.* key used by the house sample has RU and EN text', () => {
   setLocale('en');
 });
 
+test('every sample.* key used by the park sample has RU and EN text', () => {
+  const src = readFileSync(new URL('../src/ui/parkSample.ts', import.meta.url), 'utf8');
+  const keys = [...new Set(src.match(/sample(?:\.[a-z0-9_]+)+/gi) ?? [])];
+  assert.ok(keys.includes('sample.park.level'), keys.join(','));
+  for (const raw of keys) {
+    const enKey = Object.keys(en).find((key) => key.toLowerCase() === raw.toLowerCase());
+    const ruKey = Object.keys(ru).find((key) => key.toLowerCase() === raw.toLowerCase());
+    assert.ok(enKey && en[enKey]?.trim(), `en ${raw}`);
+    assert.ok(ruKey && ru[ruKey]?.trim(), `ru ${raw}`);
+    assert.notEqual(ru[ruKey!], en[enKey!], raw);
+  }
+});
+
 test('default instance names follow the locale without rewriting the stored string', () => {
   setLocale('ru');
   assert.equal(instanceDisplayName('Door 1'), 'Дверь 1');
@@ -59,6 +72,9 @@ test('default instance names follow the locale without rewriting the stored stri
   assert.equal(instanceDisplayName('Ref point 2'), 'Опорная точка 2');
   assert.equal(instanceDisplayName('Level 4'), 'Уровень 4');
   assert.equal(instanceDisplayName('Construction line 2'), 'Вспомогательная линия 2');
+  assert.equal(instanceDisplayName('Bench 1'), 'Скамья 1');
+  assert.equal(instanceDisplayName('Tree 2'), 'Дерево 2');
+  assert.equal(instanceDisplayName('Light 3'), 'Светильник 3');
   assert.equal(instanceDisplayName('Custom bay 3'), 'Custom bay 3');
   setLocale('en');
   assert.equal(instanceDisplayName('Door 1'), 'Door 1');

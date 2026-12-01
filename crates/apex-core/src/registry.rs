@@ -1315,6 +1315,9 @@ pub fn builtin_components() -> Vec<ComponentDefinition> {
         gate(),
         site_surface(),
         terrain(),
+        crate::park_components::bench(),
+        crate::park_components::tree(),
+        crate::park_components::light(),
         boolean(),
         crate::ifc_mesh::ifc_mesh_definition(),
     ]
@@ -1617,7 +1620,7 @@ fn species(genus: &str, id: &str, name: &str, values: &[(&str, f64)]) -> Species
 
 /// Shipped window and door types.
 pub fn builtin_species() -> Vec<Species> {
-    vec![
+    let mut out = vec![
         species(
             "apex.window",
             "apex.window.single-1200x1400",
@@ -1688,7 +1691,9 @@ pub fn builtin_species() -> Vec<Species> {
                 .with("profile_height", ParamValue::Length(0.18))
                 .with("segment_length", ParamValue::Length(1.0)),
         ),
-    ]
+    ];
+    out.extend(crate::park_components::species_list());
+    out
 }
 
 /// A shipped species that a saved project only partly describes keeps the

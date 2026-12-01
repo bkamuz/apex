@@ -30,7 +30,7 @@ Object types are **data** (a component definition), not hard-coded branches — 
 
 | Path | How |
 | --- | --- |
-| **Live demo** | Open [bkamuz.github.io/apex](https://bkamuz.github.io/apex/) — load the sample house from Getting Started |
+| **Live demo** | Open [bkamuz.github.io/apex](https://bkamuz.github.io/apex/) — load the sample house or the sample park from Getting Started |
 | **Desktop** | Download installers from [GitHub Releases](https://github.com/bkamuz/apex/releases) (Windows / Linux / macOS). Details: [`apps/desktop/README.md`](apps/desktop/README.md) |
 | **Local web** | See [Develop](#develop) below |
 
@@ -40,7 +40,7 @@ Object types are **data** (a component definition), not hard-coded branches — 
 cd apps/web && npm install && npm run dev
 ```
 
-Open http://localhost:5173 — then **Load sample house**. Orbit: right-drag · Pan: middle-drag · Zoom: wheel.
+Open http://localhost:5173 — then **Load sample house** or **Load sample park**. Orbit: right-drag · Pan: middle-drag · Zoom: wheel.
 
 **Desktop from source:**
 

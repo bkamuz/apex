@@ -28,6 +28,9 @@ test('built-ins land on geometric types, fence and pitched roof stay off the pan
     tool({ id: 'place:apex.door', group: 'create', tab: { id: 'apex.building', label: 'Building' } }),
     tool({ id: 'place:apex.window', group: 'create', tab: { id: 'apex.building', label: 'Building' } }),
     tool({ id: 'place:apex.gate', group: 'create', tab: { id: 'apex.site', label: 'Site' } }),
+    tool({ id: 'place:apex.bench', group: 'create', tab: { id: 'apex.site', label: 'Site' } }),
+    tool({ id: 'place:apex.tree', group: 'create', tab: { id: 'apex.site', label: 'Site' } }),
+    tool({ id: 'place:apex.light', group: 'create', tab: { id: 'apex.site', label: 'Site' } }),
     tool({ id: 'place:apex.slab', group: 'create', tab: { id: 'apex.building', label: 'Building' } }),
     tool({ id: 'place:apex.roof', group: 'create', tab: { id: 'apex.building', label: 'Building' } }),
     tool({ id: 'place:apex.roof.pitched', hideFromRibbon: true, componentId: 'apex.roof.pitched' }),
@@ -66,7 +69,15 @@ test('built-ins land on geometric types, fence and pitched roof stay off the pan
     'place:apex.cable_tray',
     'place:apex.site_line',
   ]);
-  assert.deepEqual(ids('point'), ['place:apex.column', 'place:apex.door', 'place:apex.window', 'place:apex.gate']);
+  assert.deepEqual(ids('point'), [
+    'place:apex.column',
+    'place:apex.door',
+    'place:apex.window',
+    'place:apex.gate',
+    'place:apex.bench',
+    'place:apex.tree',
+    'place:apex.light',
+  ]);
   assert.deepEqual(ids('area'), [
     'place:apex.slab',
     'place:apex.roof',

@@ -75,6 +75,17 @@ export const ApexIcons = TOOL_ICONS;
  */
 export type ToolIcon = ToolIconName | (string & {}) | { svg: string };
 
+/** Landscape genera. Inner markup, wrapped in a 14×14 viewBox. */
+export const BENCH_ICON: ToolIcon = {
+  svg: '<path d="M2.2 8.2h9.6M3.2 8.2v2.4M10.8 8.2v2.4M3 5.2h8v3H3z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/>',
+};
+export const TREE_ICON: ToolIcon = {
+  svg: '<path d="M7 12.2V7.2M7 7.2c-2.2.2-3.4-1.6-2.6-3.2C5 2.4 6.4 2 7 2.6 7.6 2 9 2.4 9.6 4c.8 1.6-.4 3.4-2.6 3.2z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/>',
+};
+export const LIGHT_ICON: ToolIcon = {
+  svg: '<path d="M7 12.4V3.2M7 3.2h3.2M10.2 3.2v1.6" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/><circle cx="10.2" cy="5.6" r="1.1" fill="currentColor" opacity="0.85"/>',
+};
+
 /** Map built-in component ids → catalog icon names. */
 export const COMPONENT_ICON_BY_ID: Readonly<Record<string, ToolIconName>> = {
   'apex.wall': TOOL_ICONS.wall,
@@ -102,7 +113,15 @@ export const COMPONENT_ICON_BY_ID: Readonly<Record<string, ToolIconName>> = {
  * extends, else the generic component glyph (user components are never
  * label-only).
  */
-export function componentIcon(component: { id: string; genus?: { extends?: string } | null }): ToolIconName {
+const CUSTOM_COMPONENT_ICON: Readonly<Record<string, ToolIcon>> = {
+  'apex.bench': BENCH_ICON,
+  'apex.tree': TREE_ICON,
+  'apex.light': LIGHT_ICON,
+};
+
+export function componentIcon(component: { id: string; genus?: { extends?: string } | null }): ToolIcon {
+  const custom = CUSTOM_COMPONENT_ICON[component.id];
+  if (custom) return custom;
   const own = COMPONENT_ICON_BY_ID[component.id];
   if (own) return own;
   const base = component.genus?.extends;

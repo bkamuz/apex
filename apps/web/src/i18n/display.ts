@@ -130,6 +130,16 @@ export const BUILTIN_SPECIES_IDS = [
   'apex.site_line.fence',
   'apex.site_line.fence-terrain',
   'apex.site_line.curb',
+  'apex.bench.with-back',
+  'apex.bench.backless',
+  'apex.bench.table',
+  'apex.bench.bin',
+  'apex.tree.deciduous',
+  'apex.tree.conifer',
+  'apex.tree.ornamental',
+  'apex.light.pole',
+  'apex.light.bollard',
+  'apex.light.ground',
 ] as const;
 
 /**

@@ -188,7 +188,9 @@ import { FloatingToolPanel } from './ui/toolPanel/FloatingToolPanel';
 import { closeToolPanelFlyout } from './ui/toolPanel/escape';
 import { GettingStartedPanel } from './ui/GettingStartedPanel';
 import { buildSampleProject } from './ui/sampleProject';
-import { appearanceByPick, planWashByPick } from './viewport/appearance';
+import { buildParkSampleProject } from './ui/parkSample';
+import { requestSampleLoad } from './ui/loadSample';
+import { appearanceChannels, planWashByPick } from './viewport/appearance';
 import { placementDraft as buildPlacementDraft } from './ui/placementDraft';
 import { defaultNewProfile, nextProfileId } from './ui/profileModel';
 import { AgentBridgeControl } from './ui/AgentBridgeControl';
@@ -806,7 +808,7 @@ export default function App() {
         selectedPickIds: selectedPickIds(next),
         fitBounds: sceneFitBounds(next),
         slabPickIds: slabPickIds(next),
-        appearanceByPick: appearanceByPick(next.elements ?? []),
+        ...appearanceChannels(next.elements ?? []),
         planWashByPick: planWashByPick(next.elements ?? []),
         fitCamera,
       });
@@ -850,7 +852,7 @@ export default function App() {
         minorEdgePositions: next.minor_edge_positions ? toFloatArray(next.minor_edge_positions) : [],
         selectedPickIds: [],
         slabPickIds: slabPickIds(next),
-        appearanceByPick: appearanceByPick(next.elements ?? []),
+        ...appearanceChannels(next.elements ?? []),
         planWashByPick: planWashByPick(next.elements ?? []),
         fitCamera: false,
       });
@@ -1450,7 +1452,7 @@ export default function App() {
             edgePositions: next.edge_positions ? toFloatArray(next.edge_positions) : [],
             minorEdgePositions: next.minor_edge_positions ? toFloatArray(next.minor_edge_positions) : [],
             selectedPickIds: selectedPickIds(next),
-            appearanceByPick: appearanceByPick(next.elements ?? []),
+            ...appearanceChannels(next.elements ?? []),
             planWashByPick: planWashByPick(next.elements ?? []),
             fitCamera: false,
           });
@@ -2538,6 +2540,8 @@ export default function App() {
           api: {
             importProject: apexImportProject,
             listElements: apexListElements,
+            selectElement: (id: string | null) => applySceneRef.current(apexSelectElement(id)),
+            getSelected: apexGetSelected,
             runQuery: apexRunQuery,
             kernelStatus: apexKernelStatus,
             elementSnapGeometry: apexElementSnapGeometry,
@@ -2561,6 +2565,12 @@ export default function App() {
           /** Replace the document with the built-in sample house (tests / demos). */
           loadSampleProject: () => {
             applySceneRef.current(buildSampleProject(), true);
+            setShowGettingStarted(false);
+            return true;
+          },
+          /** Replace the document with the built-in sample park. */
+          loadSamplePark: () => {
+            applySceneRef.current(buildParkSampleProject(), true);
             setShowGettingStarted(false);
             return true;
           },
@@ -3478,33 +3488,41 @@ export default function App() {
     [linkUnderlayFromText],
   );
 
-  const onLoadSampleProject = useCallback(() => {
-    if (isGenusTestActive()) {
-      setInfo(t('genusEditor.test.busy'));
-      return;
-    }
-    const load = () => {
-      try {
-        const next = buildSampleProject();
-        // Drop the previous file so Save cannot overwrite it with the sample.
-        clearStoredProject();
-        projectFilePathRef.current = null;
-        applyScene(next, true);
-        markProjectClean(undefined, DEFAULT_PROJECT_FILENAME);
-        setShowGettingStarted(false);
-        setInfo('chrome.sampleLoaded');
-        setError(null);
-      } catch (err) {
-        setError(err instanceof Error ? err.message : String(err));
+  const loadBuiltInSample = useCallback(
+    (build: () => ReturnType<typeof buildSampleProject>, confirmKey: string, statusKey: string) => {
+      if (isGenusTestActive()) {
+        setInfo(t('genusEditor.test.busy'));
+        return;
       }
-    };
-    const hasModel = (sceneRef.current?.elements.length ?? 0) > 0;
-    if (hasModel || isProjectDirty()) {
-      askConfirm(t('chrome.loadSampleConfirm'), load);
-      return;
-    }
-    load();
-  }, [applyScene, askConfirm, isProjectDirty, markProjectClean, t]);
+      requestSampleLoad({
+        hasModel: (sceneRef.current?.elements.length ?? 0) > 0,
+        dirty: isProjectDirty(),
+        confirmMessage: t(confirmKey),
+        askConfirm,
+        build,
+        onError: (message) => setError(message),
+        commit: (next) => {
+          // Drop the previous file so Save cannot overwrite it with the sample.
+          clearStoredProject();
+          projectFilePathRef.current = null;
+          applyScene(next, true);
+          markProjectClean(undefined, DEFAULT_PROJECT_FILENAME);
+          setShowGettingStarted(false);
+          setInfo(statusKey);
+          setError(null);
+        },
+      });
+    },
+    [applyScene, askConfirm, isProjectDirty, markProjectClean, t],
+  );
+
+  const onLoadSampleProject = useCallback(() => {
+    loadBuiltInSample(buildSampleProject, 'chrome.loadSampleConfirm', 'chrome.sampleLoaded');
+  }, [loadBuiltInSample]);
+
+  const onLoadSamplePark = useCallback(() => {
+    loadBuiltInSample(buildParkSampleProject, 'chrome.loadSampleParkConfirm', 'chrome.sampleParkLoaded');
+  }, [loadBuiltInSample]);
 
   const onNewProject = useCallback(() => {
     if (isGenusTestActive()) {
@@ -3914,6 +3932,7 @@ export default function App() {
     add('save', 'cmd.save', 'cmd.group.file', onSaveProject, { shortcut: 'Ctrl+S' });
     add('save-as', 'cmd.saveAs', 'cmd.group.file', onSaveProjectAs);
     add('load-sample', 'gettingStarted.loadSample', 'cmd.group.file', onLoadSampleProject);
+    add('load-sample-park', 'gettingStarted.loadSamplePark', 'cmd.group.file', onLoadSamplePark);
     for (const exporter of exporters) {
       const label = exporterDisplayLabel(exporter);
       out.push({
@@ -4008,6 +4027,7 @@ export default function App() {
                 onSave={onSaveProject}
                 onSaveAs={onSaveProjectAs}
                 onLoadSample={onLoadSampleProject}
+                onLoadSamplePark={onLoadSamplePark}
               >
                 {underlayLinkers.map((linker) => (
                   <button
@@ -4219,6 +4239,7 @@ export default function App() {
               }
             }}
             onLoadSample={onLoadSampleProject}
+            onLoadSamplePark={onLoadSamplePark}
           />
         ) : null}
         <DocumentViewsHost

@@ -791,13 +791,15 @@ input[type="radio"] {
   flex-wrap: wrap;
 }
 
-.getting-started-actions button[data-testid='load-sample-project'] {
+.getting-started-actions button[data-testid='load-sample-project'],
+.getting-started-actions button[data-testid='load-sample-park'] {
   background: var(--chrome-active);
   border-color: var(--chrome-active-border);
   color: var(--chrome-active-text);
 }
 
-.getting-started-actions button[data-testid='load-sample-project']:hover {
+.getting-started-actions button[data-testid='load-sample-project']:hover,
+.getting-started-actions button[data-testid='load-sample-park']:hover {
   background: var(--chrome-active-border);
 }
 

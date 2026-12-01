@@ -48,6 +48,10 @@ export interface SceneMeshData {
   slabPickIds?: number[];
   /** Lit fill albedo per pick id. Missing ids keep the neutral default. */
   appearanceByPick?: ReadonlyMap<number, Rgb>;
+  /** Wood / foliage triangles (normal length 5) on the same pick id. */
+  accentByPick?: ReadonlyMap<number, Rgb>;
+  /** Unlit lamp-head triangles (normal length 4). */
+  emissiveByPick?: ReadonlyMap<number, Rgb>;
   /** 0..1 plan-slab mix toward the albedo. Missing ids stay paper. */
   planWashByPick?: ReadonlyMap<number, number>;
   fitCamera?: boolean;
@@ -128,6 +132,8 @@ out vec3 vWorld;
 flat out float vPick;
 out float vGlass;
 out float vGhost;
+out float vEmissive;
+out float vPool;
 out vec3 vColor;
 out float vWash;
 
@@ -161,11 +167,14 @@ void main(){
   vColor = aColor;
   vWash = aWash;
   vNormal = normalize(uNormalMat * aNormal);
-  // Window glass is tagged in the core with length-2 normals.
-  // Ghosts (shown boolean operands, slab openings) use length-3 normals.
+  // Normal-length tags (genus.rs): 2 glass, 3 ghost, 4 emissive head,
+  // 5 accent albedo, 6 glow pool. Ghosts and the pool share the glass pass.
   float tag = length(aNormal);
-  vGlass = tag > 1.5 ? 1.0 : 0.0;
-  vGhost = tag > 2.5 ? 1.0 : 0.0;
+  float glassPane = (tag > 1.5 && tag < 2.5) ? 1.0 : 0.0;
+  vGhost = (tag > 2.5 && tag < 3.5) ? 1.0 : 0.0;
+  vEmissive = (tag > 3.5 && tag < 4.5) ? 1.0 : 0.0;
+  vPool = (tag > 5.5 && tag < 6.5) ? 1.0 : 0.0;
+  vGlass = (glassPane > 0.5 || vGhost > 0.5 || vPool > 0.5) ? 1.0 : 0.0;
   vPick = aPick;
   vec4 clip = uMVP * vec4(aPos, 1.0);
   // Screen-space expand along the projected geometric normal for the
@@ -207,6 +216,8 @@ in vec3 vWorld;
 flat in float vPick;
 in float vGlass;
 in float vGhost;
+in float vEmissive;
+in float vPool;
 in vec3 vColor;
 in float vWash;
 uniform int uGlassPass;
@@ -275,6 +286,8 @@ void main(){
   // Plan: geometry above the cut is invisible, so it must not be pickable
   // either (a roof would otherwise swallow every click inside the plan).
   if (uPlanMode != 0 && vWorld.y - uCutY > uCutFade) discard;
+  // The glow pool is a 3D cue only. In plan it would be a disc on the paper.
+  if (uPlanMode != 0 && vPool > 0.5) discard;
   // Ghost path-anchor drag: suppress live solids replaced by the ghost overlay.
   if (uHiddenPickCount > 0 && isHiddenPick(vPick)) discard;
   // Depth probe for HTML overlays (grid heads): pack window-space Z into RGB.
@@ -292,6 +305,7 @@ void main(){
     return;
   }
   if (uPickPass) {
+    if (vPool > 0.5) discard;
     for (int i = 0; i < 8; i++) {
       if (i >= uPickExcludeCount) break;
       if (abs(vPick - uPickExclude[i]) < 0.5) discard;
@@ -306,6 +320,7 @@ void main(){
   }
   // X-ray silhouette: full projected shape of hover/selection (no glass split).
   if (uOutlinePass != 0) {
+    if (vPool > 0.5) discard;
     bool selected = isSelectedPick(vPick);
     bool hovered = isHoverPick(vPick);
     if (!selected && !hovered) discard;
@@ -339,6 +354,11 @@ void main(){
   float wrap = ndl * 0.65 + 0.35;
   // Selection uses the theme stroke. Hover does not tint the fill.
   vec3 base = selected ? uSelectColor : vColor;
+  // Lamp heads stay bright in 3D. Plan keeps ordinary shading.
+  if (vEmissive > 0.5 && uPlanMode == 0) {
+    outColor = vec4(base, 1.0);
+    return;
+  }
   float alpha = uOpacity;
   if (uPlanMode != 0) {
     float above = vWorld.y - uCutY;
@@ -374,6 +394,11 @@ void main(){
     return;
   }
   vec3 color = base * (ambient * 0.45 + vec3(wrap) * 0.7);
+  if (uGlassPass == 1 && vPool > 0.5) {
+    float a = selected ? 0.42 : 0.32;
+    outColor = vec4(1.0, 0.74, 0.38, a);
+    return;
+  }
   if (uGlassPass == 1 && vGhost > 0.5) {
     // Ghost: faint warm wash so it reads as a modelling aid, not a solid.
     color = mix(vec3(0.95, 0.72, 0.38), color, selected ? 0.6 : 0.3);
@@ -1532,6 +1557,8 @@ export class ViewportRenderer {
       colorPerVertex[v * 3 + 2] = albedo[2];
     }
     const colors = data.appearanceByPick;
+    const accents = data.accentByPick;
+    const emissives = data.emissiveByPick;
     const washes = data.planWashByPick;
     this.pickCenterSum.clear();
     for (let t = 0; t < triCount; t++) {
@@ -1553,10 +1580,17 @@ export class ViewportRenderer {
         center.z += positions[v * 3 + 2]!;
         center.n += 1;
         washPerVertex[v] = wash;
-        if (!rgb) continue;
-        colorPerVertex[v * 3] = rgb[0];
-        colorPerVertex[v * 3 + 1] = rgb[1];
-        colorPerVertex[v * 3 + 2] = rgb[2];
+        const nx = normals[v * 3] ?? 0;
+        const ny = normals[v * 3 + 1] ?? 0;
+        const nz = normals[v * 3 + 2] ?? 0;
+        const tag = Math.hypot(nx, ny, nz);
+        let paint = rgb;
+        if (tag > 4.5 && tag < 5.5) paint = accents?.get(pid) ?? rgb;
+        else if (tag > 3.5 && tag < 4.5) paint = emissives?.get(pid) ?? rgb;
+        if (!paint) continue;
+        colorPerVertex[v * 3] = paint[0];
+        colorPerVertex[v * 3 + 1] = paint[1];
+        colorPerVertex[v * 3 + 2] = paint[2];
       }
     }
 

@@ -17,6 +17,13 @@ const FENCE: Rgb = [0.33, 0.36, 0.32];
 const SOIL: Rgb = [0.64, 0.5, 0.34];
 const STONE: Rgb = [0.72, 0.67, 0.58];
 
+const BENCH_STEEL: Rgb = [0.28, 0.3, 0.33];
+const BENCH_WOOD: Rgb = [0.55, 0.38, 0.22];
+const BARK: Rgb = [0.36, 0.26, 0.16];
+const FOLIAGE: Rgb = [0.24, 0.48, 0.2];
+const POLE_METAL: Rgb = [0.16, 0.17, 0.19];
+const LAMP: Rgb = [1, 0.93, 0.72];
+
 const BY_COMPONENT: Record<string, Rgb> = {
   'apex.wall': PLASTER,
   'apex.slab': CONCRETE,
@@ -32,6 +39,19 @@ const BY_COMPONENT: Record<string, Rgb> = {
   'apex.fence': FENCE,
   'apex.site_line': FENCE,
   'apex.terrain': SOIL,
+  'apex.bench': BENCH_STEEL,
+  'apex.tree': BARK,
+  'apex.light': POLE_METAL,
+};
+
+/** Second albedo (normal length 5) and lamp head (normal length 4). */
+const ACCENT: Record<string, Rgb> = {
+  'apex.bench': BENCH_WOOD,
+  'apex.tree': FOLIAGE,
+};
+
+const EMISSIVE: Record<string, Rgb> = {
+  'apex.light': LAMP,
 };
 
 const SURFACE: Record<string, Rgb> = {
@@ -72,6 +92,26 @@ export function appearanceByPick(elements: readonly ElementListDto[]): Map<numbe
   const map = new Map<number, Rgb>();
   for (const el of elements) map.set(el.pick_id, appearanceRgb(el));
   return map;
+}
+
+/** Primary, wood/foliage, and lamp-head colours for one scene upload. */
+export function appearanceChannels(elements: readonly ElementListDto[]): {
+  appearanceByPick: Map<number, Rgb>;
+  accentByPick: Map<number, Rgb>;
+  emissiveByPick: Map<number, Rgb>;
+} {
+  const appearanceByPick = new Map<number, Rgb>();
+  const accentByPick = new Map<number, Rgb>();
+  const emissiveByPick = new Map<number, Rgb>();
+  for (const el of elements) {
+    const primary = appearanceRgb(el);
+    appearanceByPick.set(el.pick_id, primary);
+    const accent = ACCENT[el.component_id];
+    if (accent) accentByPick.set(el.pick_id, accent);
+    const emissive = EMISSIVE[el.component_id];
+    if (emissive) emissiveByPick.set(el.pick_id, emissive);
+  }
+  return { appearanceByPick, accentByPick, emissiveByPick };
 }
 
 /**
