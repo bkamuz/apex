@@ -25,6 +25,29 @@ use crate::param::ParamMap;
 /// Glass panes carry normals scaled by this so the renderer draws them in
 /// its translucent pass.
 pub const GLASS_NORMAL_TAG: f32 = 2.0;
+
+/// Lamp head. The viewport draws it unlit; it is not a light source.
+pub const EMISSIVE_NORMAL_TAG: f32 = 4.0;
+
+/// Second albedo on the same element (wood slats, foliage). The renderer
+/// picks the colour; the core only marks the triangles.
+pub const ACCENT_NORMAL_TAG: f32 = 5.0;
+
+/// Translucent pool under a luminaire. Drawn with the glass pass, and
+/// dropped in plan and in the selection outline.
+pub const GLOW_POOL_TAG: f32 = 6.0;
+
+/// Render role of a genus solid's material name. Ordinary names stay
+/// untagged so existing genera keep unit normals and still fuse. The
+/// `apex.` prefix keeps a user material named `wood` out of this path.
+pub fn render_normal_tag(material: &str) -> Option<f32> {
+    match material {
+        "apex.emissive" => Some(EMISSIVE_NORMAL_TAG),
+        "apex.wood" | "apex.foliage" => Some(ACCENT_NORMAL_TAG),
+        "apex.glow" => Some(GLOW_POOL_TAG),
+        _ => None,
+    }
+}
 /// Gap between a moving sash/leaf and the fixed frame.
 pub const SASH_GAP: f64 = 0.002;
 

@@ -3,9 +3,10 @@ import { useI18n } from '../i18n';
 interface Props {
   onDismiss: () => void;
   onLoadSample: () => void;
+  onLoadSamplePark: () => void;
 }
 
-export function GettingStartedPanel({ onDismiss, onLoadSample }: Props) {
+export function GettingStartedPanel({ onDismiss, onLoadSample, onLoadSamplePark }: Props) {
   const { t } = useI18n();
   const body = t('gettingStarted.body', {
     w: 'W',
@@ -39,6 +40,9 @@ export function GettingStartedPanel({ onDismiss, onLoadSample }: Props) {
       <div className="getting-started-actions">
         <button type="button" data-testid="load-sample-project" onClick={onLoadSample}>
           {t('gettingStarted.loadSample')}
+        </button>
+        <button type="button" data-testid="load-sample-park" onClick={onLoadSamplePark}>
+          {t('gettingStarted.loadSamplePark')}
         </button>
         <button type="button" className="panel-action" onClick={onDismiss}>
           {t('gettingStarted.dismiss')}

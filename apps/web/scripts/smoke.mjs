@@ -79,6 +79,9 @@ const TOOL_TYPE = {
   Door: 'point',
   Window: 'point',
   Gate: 'point',
+  Bench: 'point',
+  Tree: 'point',
+  Light: 'point',
   Furniture: 'point',
   Custom: 'point',
   Slab: 'area',
@@ -114,6 +117,9 @@ const TOOL_ID = {
   Door: 'place:apex.door',
   Window: 'place:apex.window',
   Gate: 'place:apex.gate',
+  Bench: 'place:apex.bench',
+  Tree: 'place:apex.tree',
+  Light: 'place:apex.light',
   Furniture: 'place:category:furniture',
   Custom: 'place:category:custom',
   Slab: 'place:apex.slab',
@@ -822,10 +828,12 @@ check('defineComponent accepted', sdkError === null, sdkError ?? '');
 
 await page.waitForTimeout(400);
 const toolsAfter = await panelNames();
-check('a tool appeared for it with no app code', toolsAfter.includes('Furniture'));
+check('bench is the one furniture button', toolsAfter.includes('Bench') && !toolsAfter.includes('Furniture'));
 check('planter genus is not its own button', !toolsAfter.includes('Planter'));
 
-await useTool('Furniture');
+await useTool('Bench');
+await page.getByTestId('category-type-button').click();
+await page.getByTestId('category-type-genus-acme.planter').click();
 await clickCanvas(0.45, 0.58);
 const afterPlanter = await elementCount();
 check('user component placed like a built-in', afterPlanter === 10, `got ${afterPlanter}`);
@@ -1749,6 +1757,79 @@ console.log('\n[18] genus preview, file and library');
   await page.getByTestId(`genus-library-confirm-delete-${genusId}`).click();
   await page.waitForFunction((id) => !document.querySelector(`[data-testid="genus-library-row-${id}"]`), genusId);
   check('deleted from my library', (await page.getByTestId('genus-library-empty').count()) === 1);
+}
+
+// Sample park: a ravine with draped coverings, benches, trees, and lights.
+{
+  console.log('[park]');
+  await page.evaluate(() => window.__apexTest.loadSamplePark());
+  await page.waitForFunction(() =>
+    window.__apexTest.api.listElements().some((el) => el.component_id === 'apex.terrain'),
+  );
+  const park = await page.evaluate(() => {
+    const els = window.__apexTest.api.listElements();
+    const scene = window.__apexTest.api.getScene();
+    const count = (id) => els.filter((el) => el.component_id === id).length;
+    const kinds = new Set((scene.elements ?? []).map((el) => el.surface_kind).filter(Boolean));
+    const species = { pole: 0, bollard: 0, ground: 0 };
+    for (const light of els.filter((el) => el.component_id === 'apex.light')) {
+      window.__apexTest.api.selectElement(light.id);
+      const params = window.__apexTest.api.getSelected()?.params ?? {};
+      if (params.bollard === true) species.bollard += 1;
+      else if (params.ground === true) species.ground += 1;
+      else species.pole += 1;
+    }
+    let draped = 0;
+    let flat = 0;
+    for (const surface of els.filter((el) => el.component_id === 'apex.site_surface')) {
+      window.__apexTest.api.selectElement(surface.id);
+      const mode = window.__apexTest.api.getSelected()?.params?.placement_mode;
+      if (mode === 'draped') draped += 1;
+      if (mode === 'flat') flat += 1;
+    }
+    window.__apexTest.api.selectElement(null);
+    const views = scene.views ?? [];
+    return {
+      terrain: count('apex.terrain'),
+      bench: count('apex.bench'),
+      tree: count('apex.tree'),
+      light: count('apex.light'),
+      kinds: [...kinds],
+      species,
+      draped,
+      flat,
+      plan: views.some((view) => view.kind?.kind === 'plan' && String(view.name).includes('sample.park.level')),
+      three: views.some((view) => view.kind?.kind === 'three_d'),
+      selected: window.__apexTest.api.getScene().selected_id,
+    };
+  });
+  check('park has terrain', park.terrain === 1, JSON.stringify(park));
+  check('park has draped lawn and path', park.kinds.includes('lawn') && park.kinds.includes('path') && park.draped >= 3, JSON.stringify(park));
+  check('park has a flat plaza', park.kinds.includes('paved') && park.flat >= 1, JSON.stringify(park));
+  check('park has benches and trees', park.bench >= 8 && park.tree >= 10, JSON.stringify(park));
+  check('park has pole and bollard lights', park.species.pole >= 4 && park.species.bollard >= 3, JSON.stringify(park));
+  check('park has a plan view and a 3D view', park.plan && park.three, JSON.stringify(park));
+  check('park leaves nothing selected', park.selected == null, JSON.stringify(park.selected));
+  await page.getByTestId('browser-tab-model').click();
+  await page.getByTestId('view-plan').click();
+  await page.evaluate(() => window.__apexTest.setCamera({ target: [0, 0, 3], distance: 52 }));
+  await page.waitForTimeout(250);
+  await page.screenshot({ path: `${OUT}/apex-sample-park-plan.png` });
+  await page.getByTestId('view-3d').click();
+  await page.evaluate(() =>
+    window.__apexTest.setCamera({ target: [0, 1.4, 4], distance: 68, yaw: 0.85, pitch: 0.62 }),
+  );
+  await page.waitForTimeout(250);
+  await page.screenshot({ path: `${OUT}/apex-sample-park-3d.png` });
+  await page.getByTestId('tool-type-point').click();
+  check(
+    'park genera share the site point group',
+    (await page.getByTestId('tool-place:apex.bench').count()) === 1 &&
+      (await page.getByTestId('tool-place:apex.tree').count()) === 1 &&
+      (await page.getByTestId('tool-place:apex.light').count()) === 1 &&
+      (await page.getByTestId('tool-group-point-apex.site').count()) === 1,
+  );
+  await page.keyboard.press('Escape');
 }
 
 // Mobile: the tool panel stays inside the phone and does not widen the page.

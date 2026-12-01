@@ -26,7 +26,7 @@ use glam::Vec3;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::expr::Expr;
-use crate::genus::GLASS_NORMAL_TAG;
+use crate::genus::{render_normal_tag, GLASS_NORMAL_TAG};
 use crate::genus_sketch::{
     plane_coords, plane_point, ref_ids_of, ref_params, sketch_loops, sketch_params, SketchItem,
     REF_PREFIX,
@@ -1145,11 +1145,13 @@ impl GenusBuild {
     pub fn mesh(&self) -> TriangleMesh {
         let mut out = TriangleMesh::empty();
         // With an exact kernel active, the opaque solids (frame, sashes,
-        // leaves) become one seamless union; glass stays separate (tagged).
+        // leaves) become one seamless union. Glass and render-tagged parts
+        // (wood, foliage, a lamp head, a glow pool) stay separate: the
+        // kernel drops non-unit normals, and the tag is the only colour.
         let opaque: Vec<&TriangleMesh> = self
             .solids
             .iter()
-            .filter(|s| !s.glass && !s.mesh.is_empty())
+            .filter(|s| !s.glass && !s.mesh.is_empty() && !render_tagged(&s.mesh))
             .map(|s| &s.mesh)
             .collect();
         let united = if crate::kroute::active() && !opaque.is_empty() {
@@ -1158,7 +1160,7 @@ impl GenusBuild {
             None
         };
         for s in &self.solids {
-            if united.is_some() && !s.glass {
+            if united.is_some() && !s.glass && !render_tagged(&s.mesh) {
                 continue;
             }
             out.append(&s.mesh);
@@ -1518,6 +1520,9 @@ fn build_level(
                 let material = material
                     .as_ref()
                     .map(|m| p.text(m).map(str::to_string).unwrap_or_else(|| m.clone()));
+                if let Some(scale) = material.as_deref().and_then(render_normal_tag) {
+                    tag(&mut mesh, scale);
+                }
                 out.solids.push(GenusSolid {
                     path,
                     mesh,
@@ -1616,7 +1621,9 @@ fn build_level(
         for solid in &mut out.solids {
             match crate::kroute::kbool(&solid.mesh, cut, BooleanOp::Subtract) {
                 Ok(mut m) => {
-                    if solid.glass {
+                    if let Some(scale) = solid.material.as_deref().and_then(render_normal_tag) {
+                        tag(&mut m, scale);
+                    } else if solid.glass {
                         tag(&mut m, GLASS_NORMAL_TAG);
                     }
                     solid.mesh = m;
@@ -1646,6 +1653,16 @@ fn reflect_mesh(mesh: &mut TriangleMesh, origin: Vec3, n: Vec3) {
     for t in mesh.indices.chunks_mut(3) {
         t.swap(1, 2);
     }
+}
+
+/// True when a solid carries a non-unit normal tag (glass, ghost, wood,
+/// foliage, a lamp head, a glow pool). Those parts must not enter the
+/// kernel union: `solidify` drops any normal that is not unit length.
+fn render_tagged(mesh: &TriangleMesh) -> bool {
+    mesh.normals.chunks(3).any(|n| {
+        let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+        (len - 1.0).abs() > 0.25
+    })
 }
 
 fn tag(mesh: &mut TriangleMesh, t: f32) {

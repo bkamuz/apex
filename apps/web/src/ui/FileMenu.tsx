@@ -8,6 +8,7 @@ type Props = {
   onSave: () => void;
   onSaveAs: () => void;
   onLoadSample: () => void;
+  onLoadSamplePark: () => void;
   /** Extra items (exporters such as IFC) shown under a separator. */
   children?: ReactNode;
 };
@@ -16,7 +17,16 @@ type Props = {
  * Industrial Option C File menu: New / Open / Save / Save As.
  * Keeps document ops out of flat export buttons; exporters stay siblings.
  */
-export function FileMenu({ dirty, onNew, onOpen, onSave, onSaveAs, onLoadSample, children }: Props) {
+export function FileMenu({
+  dirty,
+  onNew,
+  onOpen,
+  onSave,
+  onSaveAs,
+  onLoadSample,
+  onLoadSamplePark,
+  children,
+}: Props) {
   const { t } = useI18n();
   const detailsRef = useRef<HTMLDetailsElement>(null);
 
@@ -69,6 +79,15 @@ export function FileMenu({ dirty, onNew, onOpen, onSave, onSaveAs, onLoadSample,
           onClick={() => run(onLoadSample)}
         >
           {t('gettingStarted.loadSample')}
+        </button>
+        <button
+          type="button"
+          role="menuitem"
+          data-testid="load-sample-park"
+          title={t('chrome.loadSampleParkTitle')}
+          onClick={() => run(onLoadSamplePark)}
+        >
+          {t('gettingStarted.loadSamplePark')}
         </button>
         <button
           type="button"

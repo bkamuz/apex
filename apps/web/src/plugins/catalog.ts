@@ -1,5 +1,6 @@
 import { ApexTabs } from '../tools/tabs';
 import { componentPlugin } from './componentPlugin';
+import { BENCH_ICON, LIGHT_ICON, TREE_ICON } from '../tools/icons';
 import { constructionLinePlugin } from './constructionLine';
 import { copyPlugin } from './copy';
 import { exportIfcPlugin } from './exportIfc';
@@ -106,6 +107,9 @@ export const systemPacks: readonly SystemPack[] = [
       hostedComponentPlugin('apex.gate', { tab: ApexTabs.site }),
       componentPlugin('apex.site_surface', { tab: ApexTabs.site }),
       componentPlugin('apex.terrain', { tab: ApexTabs.site }),
+      componentPlugin('apex.bench', { tab: ApexTabs.site, icon: BENCH_ICON }),
+      componentPlugin('apex.tree', { tab: ApexTabs.site, icon: TREE_ICON }),
+      componentPlugin('apex.light', { tab: ApexTabs.site, icon: LIGHT_ICON }),
       dxfUnderlayPlugin,
     ],
   },
