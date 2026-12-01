@@ -118,6 +118,32 @@ test('a lawn drapes on a slope and paving stays flat', () => {
   assert.ok(Math.abs(flat - expect) > 0.2, 'driveway does not follow the slope');
 });
 
+test('a draped lawn carries the terrain contour lines', () => {
+  newProject();
+  const terrain = place('apex.terrain', [[0, 0], [10, 0], [10, 10], [0, 10]], {
+    bottom_offset: 0.2,
+    smooth: false,
+    contour_interval: 0.5,
+    major_contour_interval: 1,
+  });
+  setSlabShape(terrain, JSON.stringify({ z: [0, 0, 2, 2], points: [], creases: [] }));
+  place('apex.site_surface', [[2, 2], [8, 2], [8, 8], [2, 8]], {
+    thickness: 0.05,
+    surface_kind: 'lawn',
+    placement_mode: 'draped',
+  });
+  const minor = (scene() as Scene & { minor_edge_positions?: Float32Array }).minor_edge_positions;
+  assert.ok(minor && minor.length >= 12, `minor contours ${minor?.length ?? 0}`);
+  // Terrain isolines stay at 0.5 and 1.5. The lawn repeats them 7 cm up
+  // (2 cm clearance + 5 cm crust), on the surface that hides the ground.
+  let lifted = 0;
+  for (let i = 1; i < minor.length; i += 3) {
+    const y = minor[i];
+    if (Math.abs(y - 0.57) < 0.03 || Math.abs(y - 1.57) < 0.03) lifted += 1;
+  }
+  assert.ok(lifted >= 4, `lifted contour vertices ${lifted}`);
+});
+
 test('editing the terrain re-drapes a path', () => {
   newProject();
   const terrain = place('apex.terrain', [[0, 0], [10, 0], [10, 10], [0, 10]], { smooth: false });

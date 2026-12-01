@@ -12,8 +12,9 @@ pub struct TriangleMesh {
     /// Unique edge segments as consecutive point pairs (xyz, xyz, ...).
     pub edges: Vec<f32>,
     /// Secondary (light) line segments, same layout as `edges`: drawn thinner
-    /// and fainter than outlines. Terrain minor contours live here; major
-    /// contours and outlines stay in `edges`.
+    /// and fainter than outlines. Minor contours live here, on the terrain
+    /// and on coverings draped over it. Major contours and outlines stay
+    /// in `edges`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub minor_edges: Vec<f32>,
 }

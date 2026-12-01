@@ -3456,8 +3456,9 @@ export class ViewportRenderer {
     const edgeWidth = plan ? 2.0 : 2.0;
     const edgeColor: Rgba = plan ? this.ps.edge : this.vt.edge;
     this.drawLines(this.edgeVao, this.edgeCount, edgeColor, edgeWidth);
-    // Terrain minor contours: same ink, thinner and faint (Revit secondary
-    // contours); major contours ride in the edge stream above.
+    // Minor contours on terrain and on the coverings that lie on it: same
+    // ink, thinner and faint (Revit secondary contours). Major contours
+    // ride in the edge stream above.
     this.drawLines(
       this.minorEdgeVao,
       this.minorEdgeCount,

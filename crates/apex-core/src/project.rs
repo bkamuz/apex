@@ -2641,17 +2641,22 @@ impl Project {
             // Genus bodies are unioned per solid in `GenusBuild::mesh`.
             return Ok(mesh);
         }
-        if self.is_topo_element(element)
+        let mut mesh = if self.is_topo_element(element)
             || self.took_draped_mesh(element)
             || element.component_id == SITE_LINE
         {
             // Terrain, a draped site crust, and a site line are already
             // closed shells of many small faces. Re-stitching them through
             // the exact kernel turns every facet into a B-rep face and
-            // blows the edit budget.
-            return Ok(mesh);
-        }
-        Ok(crate::kroute::solidify(mesh))
+            // blows the edit budget. The crust already carries its contours.
+            mesh
+        } else {
+            crate::kroute::solidify(mesh)
+        };
+        // After the kernel, so a flat pad's contour lines are not dropped
+        // when the solid is re-stitched. Draped crusts already have theirs.
+        self.stamp_flat_cover_contours(element, &mut mesh);
+        Ok(mesh)
     }
 
     fn element_genus_build_kind(&self, element: &Element) -> bool {
