@@ -988,16 +988,17 @@ mod tests {
             "a light must not fall back to a proxy"
         );
         assert!(text.contains("'Lighting','LightSource'"));
-        // Pole at the origin: lens underside, aimed down.
-        assert!(text.contains("IFCCARTESIANPOINT((0.620000,0.000000,4.300000))"));
+        // Pole at the origin: lens underside (x = 0.74, y = 4.5·0.94 − 0.06), aimed down.
+        assert!(text.contains("IFCCARTESIANPOINT((0.740000,0.000000,4.170000))"));
         assert!(text.contains("IFCDIRECTION((0.000000,0.000000,-1.000000))"));
         assert!(text.contains("IFCPROPERTYSINGLEVALUE('AimZ',$,IFCREAL(-1.000000),$)"));
-        // Bollard at x=3 and ground light: aimed up from the cap.
+        // Bollard at x=3 and ground light: aimed up from the cap. Unchanged.
         assert!(text.contains("IFCCARTESIANPOINT((3.000000,0.000000,0.820000))"));
         assert!(text.contains("IFCCARTESIANPOINT((0.000000,2.000000,0.080000))"));
         assert!(text.contains("IFCDIRECTION((0.000000,0.000000,1.000000))"));
-        // Yawed pole: local +x swings toward -Z, which is +Y in IFC.
-        assert!(text.contains("IFCCARTESIANPOINT((10.000000,-3.380000,4.300000))"));
+        // Yawed pole: local +x swings toward −Z, which is +Y in IFC.
+        // Source (0.74, 4.17, 0) at origin (10, 0, 4), yaw +90°.
+        assert!(text.contains("IFCCARTESIANPOINT((10.000000,-3.260000,4.170000))"));
 
         // A ground disc used to reach ~1.55 m from the shaft. The body stays
         // on the pole, the arm and the head.
