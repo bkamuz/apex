@@ -1785,8 +1785,10 @@ input[type="radio"] {
   opacity: 0.75;
 }
 
-/* Camera gizmo — Luch axis widget, bottom-right, left of the tool panel.
-   `right` / `bottom` are set from the panel (and the mobile menu button). */
+/* Camera gizmo — Luch axis widget, 12px from the canvas corner.
+   JS lifts it above bottom chrome (status bar, mobile menu, and the tool
+   panel when that panel sits on the bottom). It does not track the panel's
+   left edge. */
 .camera-gizmo {
   --stage: var(--gizmo-stage);
   --ink: var(--gizmo-ink);
@@ -1796,7 +1798,7 @@ input[type="radio"] {
   --ps: var(--gizmo-ps);
   --bad: var(--gizmo-bad);
   position: absolute;
-  right: 128px;
+  right: 12px;
   bottom: 12px;
   z-index: 7;
   display: grid;
