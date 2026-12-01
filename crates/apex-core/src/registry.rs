@@ -2286,7 +2286,7 @@ fn site_surface() -> ComponentDefinition {
             height: Expr::param("thickness"),
         },
         descriptor: Descriptor::new(
-            "Yard surface: a closed plan boundary. `surface_kind` selects lawn / path / gravel / paved / driveway. `placement_mode` is `draped` (the outline is clipped to the terrain triangulation and given a thin crust above the ground) or `flat` (a level extrusion). Lawn, path and gravel default to draped; paved and driveway default to flat. With no terrain under the outline, draped falls back to the flat extrusion. Optional slopes via set_slab_shape apply in flat mode.",
+            "Yard surface: a closed plan boundary. `surface_kind` selects lawn / path / gravel / paved / driveway. `placement_mode` is `draped` (the outline is clipped to the terrain triangulation and given a thin crust above the ground) or `flat` (a level extrusion). Lawn, path and gravel default to draped; paved and driveway default to flat. With no terrain under the outline, draped falls back to the flat extrusion. Optional slopes via set_slab_shape apply in flat mode. A covering over terrain draws that terrain's contour lines on its top face (same interval, heavy and light) so the relief continues across lawn, paths and paving.",
         )
         .points("polyline: 3+ boundary points, closed automatically (do not repeat the first point)")
         .constraint("boundary must be simple (non self-intersecting)")

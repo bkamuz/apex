@@ -8,13 +8,17 @@
 //! The terrain top and the finished crust are cached by the inputs that
 //! affect them. An edit that does not change the terrain or the surface
 //! does not re-drape; a terrain edit rebuilds only the draped surfaces on
-//! that level.
+//! that level. Contour lines on a covering use that terrain's interval and
+//! are part of the cache key, so changing the interval redraws the lines
+//! without rebuilding the terrain triangulation.
 
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
-use apex_geometry::{drape_polygon, DrapedPatch, SurfaceMesh, TerrainFacet, TriangleMesh};
+use apex_geometry::{
+    drape_polygon, ContourLines, DrapedPatch, SurfaceMesh, TerrainFacet, TriangleMesh,
+};
 
 use crate::element::{Element, ElementId};
 use crate::param::ParamValue;
@@ -118,9 +122,54 @@ impl Project {
             .filter(|id| {
                 self.document
                     .get_element(*id)
-                    .is_some_and(|e| self.site_wants_drape(e))
+                    .is_some_and(|e| self.site_wants_drape(e) || self.site_is_flat_covering(e))
             })
             .collect()
+    }
+
+    /// A level site surface (paving, the arrival plaza) that hides the
+    /// terrain under it. It carries the same contour lines, drawn on its
+    /// top face, so the relief does not stop at the pad.
+    fn site_is_flat_covering(&self, element: &Element) -> bool {
+        self.declares_placement_mode(&element.component_id)
+            && self.site_placement_mode(element) == "flat"
+    }
+
+    /// Finest contour steps among the terrains on this level. One terrain
+    /// is the common case and passes its own steps through. Several surveys
+    /// share the finest step so every covering still agrees with the lines
+    /// those terrains draw.
+    fn cover_contour_intervals(&self, element: &Element) -> (f64, f64) {
+        let level = self
+            .document
+            .effective_level_id(element.id)
+            .unwrap_or(element.level_id);
+        let mut minor = f64::INFINITY;
+        let mut major = f64::INFINITY;
+        let mut any = false;
+        for id in self.document.elements_on_level(level) {
+            let Some(terrain) = self.document.get_element(id) else {
+                continue;
+            };
+            if !self.is_topo_element(terrain) {
+                continue;
+            }
+            any = true;
+            let (step, heavy) = self.contour_intervals(terrain);
+            minor = minor.min(step);
+            if heavy > 0.0 {
+                major = major.min(heavy);
+            }
+        }
+        if !any {
+            return (1.0, 5.0);
+        }
+        let major = if !major.is_finite() || major + 1e-9 < minor {
+            0.0
+        } else {
+            major
+        };
+        (minor, major)
     }
 
     fn plan_ring(element: &Element) -> Option<Vec<[f64; 2]>> {
@@ -228,19 +277,21 @@ impl Project {
         Some((cover_key, facets))
     }
 
-    fn shell_key(ring: &[[f64; 2]], thickness: f64, clearance: f64, cover: u64) -> u64 {
+    fn shell_key(input: &ShellIn) -> u64 {
         let mut h = std::collections::hash_map::DefaultHasher::new();
-        cover.hash(&mut h);
-        thickness.to_bits().hash(&mut h);
-        clearance.to_bits().hash(&mut h);
-        for p in ring {
+        input.cover.hash(&mut h);
+        input.thickness.to_bits().hash(&mut h);
+        input.clearance.to_bits().hash(&mut h);
+        input.minor.to_bits().hash(&mut h);
+        input.major.to_bits().hash(&mut h);
+        for p in &input.ring {
             p[0].to_bits().hash(&mut h);
             p[1].to_bits().hash(&mut h);
         }
         h.finish()
     }
 
-    fn shell_inputs(&self, element: &Element) -> Option<(Vec<[f64; 2]>, f64, f64, u64)> {
+    fn shell_inputs(&self, element: &Element) -> Option<ShellIn> {
         if !self.site_wants_drape(element) {
             return None;
         }
@@ -255,14 +306,22 @@ impl Project {
             .max(DRAPE_MIN_THICKNESS);
         let clearance = Self::clearance_for(params.text("surface_kind").unwrap_or("lawn"));
         let (cover, _) = self.terrain_cover(element)?;
-        Some((ring, thickness, clearance, cover))
+        let (minor, major) = self.cover_contour_intervals(element);
+        Some(ShellIn {
+            ring,
+            thickness,
+            clearance,
+            cover,
+            minor,
+            major,
+        })
     }
 
     /// The draped crust, or `None` when the surface is flat or misses every
     /// terrain (the caller keeps the plain extrusion / shaped slab).
     pub(crate) fn draped_site_mesh(&self, element: &Element) -> Option<TriangleMesh> {
-        let (ring, thickness, clearance, cover) = self.shell_inputs(element)?;
-        let key = Self::shell_key(&ring, thickness, clearance, cover);
+        let input = self.shell_inputs(element)?;
+        let key = Self::shell_key(&input);
         if let Some((k, mesh)) = self.drape_cache().shells.get(&element.id) {
             if *k == key {
                 return Some(mesh.clone());
@@ -272,8 +331,16 @@ impl Project {
         if facets.is_empty() {
             return None;
         }
-        let patch: DrapedPatch = drape_polygon(&ring, &facets)?;
-        let mesh = patch.crust(clearance, thickness);
+        let patch: DrapedPatch = drape_polygon(&input.ring, &facets)?;
+        let mut mesh = patch.crust(input.clearance, input.thickness);
+        // Lines sit on the crust top. The patch is the terrain height, so a
+        // constant lift keeps each isoline on the surface and in plan with
+        // the terrain contour of the same level.
+        append_lifted_contours(
+            &mut mesh,
+            patch.contour_lines(input.minor, input.major),
+            input.clearance + input.thickness,
+        );
         self.drape_cache()
             .shells
             .insert(element.id, (key, mesh.clone()));
@@ -283,15 +350,131 @@ impl Project {
     /// True when the mesh just built is a draped crust (so the exact kernel
     /// must not restitch every terrain facet into its own face).
     pub(crate) fn took_draped_mesh(&self, element: &Element) -> bool {
-        let Some((ring, thickness, clearance, cover)) = self.shell_inputs(element) else {
+        let Some(input) = self.shell_inputs(element) else {
             return false;
         };
-        let key = Self::shell_key(&ring, thickness, clearance, cover);
+        let key = Self::shell_key(&input);
         self.drape_cache()
             .shells
             .get(&element.id)
             .is_some_and(|(k, _)| *k == key)
     }
+
+    /// Draw the terrain's contour lines on a flat covering's top face.
+    ///
+    /// The pad stays level. The lines are the terrain isolines in plan,
+    /// placed on the pad so the covering carries them instead of hiding
+    /// the ground. A draped crust already has its lines and is left alone.
+    pub(crate) fn stamp_flat_cover_contours(&self, element: &Element, mesh: &mut TriangleMesh) {
+        if !self.site_is_flat_covering(element) {
+            return;
+        }
+        let Some(ring) = Self::plan_ring(element) else {
+            return;
+        };
+        let Some((_, facets)) = self.terrain_cover(element) else {
+            return;
+        };
+        if facets.is_empty() {
+            return;
+        }
+        let Some(patch) = drape_polygon(&ring, &facets) else {
+            return;
+        };
+        let (minor, major) = self.cover_contour_intervals(element);
+        append_contours_on_cover(mesh, patch.contour_lines(minor, major));
+    }
+}
+
+fn append_lifted_contours(mesh: &mut TriangleMesh, lines: ContourLines, lift: f64) {
+    let f = |p: [f64; 3]| [p[0] as f32, (p[1] + lift) as f32, p[2] as f32];
+    for [a, b] in lines.major {
+        push_plan_edge(mesh, true, f(a), f(b));
+    }
+    for [a, b] in lines.minor {
+        push_plan_edge(mesh, false, f(a), f(b));
+    }
+}
+
+fn append_contours_on_cover(mesh: &mut TriangleMesh, lines: ContourLines) {
+    let placed = |p: [f64; 3]| -> Option<[f32; 3]> {
+        let y = cover_top_at(mesh, p[0], p[2])?;
+        Some([p[0] as f32, y as f32, p[2] as f32])
+    };
+    let mut major = Vec::with_capacity(lines.major.len());
+    let mut minor = Vec::with_capacity(lines.minor.len());
+    for [a, b] in lines.major {
+        if let (Some(a), Some(b)) = (placed(a), placed(b)) {
+            major.push([a, b]);
+        }
+    }
+    for [a, b] in lines.minor {
+        if let (Some(a), Some(b)) = (placed(a), placed(b)) {
+            minor.push([a, b]);
+        }
+    }
+    for [a, b] in major {
+        push_plan_edge(mesh, true, a, b);
+    }
+    for [a, b] in minor {
+        push_plan_edge(mesh, false, a, b);
+    }
+}
+
+fn push_plan_edge(mesh: &mut TriangleMesh, heavy: bool, a: [f32; 3], b: [f32; 3]) {
+    if (a[0] - b[0]).abs() < 1e-6 && (a[2] - b[2]).abs() < 1e-6 {
+        return;
+    }
+    if heavy {
+        mesh.push_edge(a, b);
+    } else {
+        mesh.push_minor_edge(a, b);
+    }
+}
+
+/// Highest mesh face at plan `(x, z)`. A flat pad's top, or the upper skin
+/// of a shaped one. Vertical sides have no plan area and drop out.
+fn cover_top_at(mesh: &TriangleMesh, x: f64, z: f64) -> Option<f64> {
+    let (x, z) = (x as f32, z as f32);
+    let mut best: Option<f32> = None;
+    for t in mesh.indices.chunks(3) {
+        if t.len() < 3 {
+            continue;
+        }
+        let at = |i: u32| {
+            let k = i as usize * 3;
+            [
+                mesh.positions[k],
+                mesh.positions[k + 1],
+                mesh.positions[k + 2],
+            ]
+        };
+        let p = [at(t[0]), at(t[1]), at(t[2])];
+        let area =
+            (p[1][0] - p[0][0]) * (p[2][2] - p[0][2]) - (p[1][2] - p[0][2]) * (p[2][0] - p[0][0]);
+        if area.abs() < 1e-8 {
+            continue;
+        }
+        let l1 = ((p[1][2] - p[2][2]) * (x - p[2][0]) + (p[2][0] - p[1][0]) * (z - p[2][2])) / area;
+        let l2 = ((p[2][2] - p[0][2]) * (x - p[2][0]) + (p[0][0] - p[2][0]) * (z - p[2][2])) / area;
+        let l3 = 1.0 - l1 - l2;
+        if l1 >= -1e-3 && l2 >= -1e-3 && l3 >= -1e-3 {
+            let y = l1 * p[0][1] + l2 * p[1][1] + l3 * p[2][1];
+            best = Some(best.map_or(y, |b| b.max(y)));
+        }
+    }
+    best.map(f64::from)
+}
+
+/// Inputs that decide a draped crust, including the contour steps so an
+/// interval edit misses the cache.
+struct ShellIn {
+    ring: Vec<[f64; 2]>,
+    thickness: f64,
+    clearance: f64,
+    cover: u64,
+    minor: f64,
+    major: f64,
 }
 
 #[cfg(test)]
@@ -394,6 +577,9 @@ mod tests {
             centre > south + 0.4,
             "draped lawn rises with the slope ({south} → {centre})"
         );
+        // Interval 5 m is wider than the 1.2 m of relief under the lawn:
+        // no contour, and not a mesh of the facet edges either.
+        assert_eq!(mesh.minor_edge_count(), 0);
 
         let drive = project
             .create_element(
@@ -490,7 +676,10 @@ mod tests {
                 ParamMap::new().with("surface_kind", ParamValue::Text("lawn".into())),
             )
             .unwrap();
-        let before = project.document().get_mesh(lawn).unwrap().positions.clone();
+        let before_mesh = project.document().get_mesh(lawn).unwrap();
+        let before = before_mesh.positions.clone();
+        let before_edges = before_mesh.edges.clone();
+        let before_minor = before_mesh.minor_edges.clone();
         let wall = project
             .create_element(
                 "apex.wall",
@@ -509,8 +698,213 @@ mod tests {
                 true,
             )
             .unwrap();
-        let after = &project.document().get_mesh(lawn).unwrap().positions;
-        assert_eq!(before, *after, "a wall edit must not re-drape the lawn");
+        let after = project.document().get_mesh(lawn).unwrap();
+        assert_eq!(
+            before, after.positions,
+            "a wall edit must not re-drape the lawn"
+        );
+        assert_eq!(
+            before_edges, after.edges,
+            "a wall edit must not redraw contour lines"
+        );
+        assert_eq!(before_minor, after.minor_edges);
+    }
+
+    #[test]
+    fn coverings_carry_the_terrain_contour_lines() {
+        let mut project = Project::new();
+        let terrain = sloped(&mut project);
+        project
+            .update_element(
+                terrain,
+                Some(
+                    ParamMap::new()
+                        .with("contour_interval", ParamValue::Length(0.5))
+                        .with("major_contour_interval", ParamValue::Length(1.0)),
+                ),
+                None,
+                true,
+            )
+            .unwrap();
+        let lawn = project
+            .create_element(
+                "apex.site_surface",
+                poly(&[(2.0, 2.0), (8.0, 2.0), (8.0, 8.0), (2.0, 8.0)]),
+                ParamMap::new()
+                    .with("thickness", ParamValue::Length(0.05))
+                    .with("surface_kind", ParamValue::Text("lawn".into())),
+            )
+            .unwrap();
+        let path = project
+            .create_element(
+                "apex.site_surface",
+                poly(&[(2.0, 3.0), (8.0, 3.0), (8.0, 7.0), (2.0, 7.0)]),
+                ParamMap::new()
+                    .with("thickness", ParamValue::Length(0.05))
+                    .with("surface_kind", ParamValue::Text("path".into())),
+            )
+            .unwrap();
+        let plaza = project
+            .create_element(
+                "apex.site_surface",
+                poly(&[(2.0, 2.0), (8.0, 2.0), (8.0, 8.0), (2.0, 8.0)]),
+                ParamMap::new()
+                    .with("thickness", ParamValue::Length(0.1))
+                    .with("surface_kind", ParamValue::Text("paved".into()))
+                    .with("placement_mode", ParamValue::Text("flat".into())),
+            )
+            .unwrap();
+
+        // y = 0.2·z, lawn z = 2..8 → terrain 0.4..1.6. Isolines at 0.5, 1.5
+        // (light) and 1.0 (heavy), lifted onto the crust.
+        let lift = DRAPE_CLEARANCE + 0.05;
+        let lawn_mesh = project.document().get_mesh(lawn).unwrap();
+        assert_isoline(lawn_mesh, false, 0.5 + lift);
+        assert_isoline(lawn_mesh, false, 1.5 + lift);
+        assert_isoline(lawn_mesh, true, 1.0 + lift);
+        // The heavy line is the contour, not a triangle edge: it sits on the
+        // crust where the terrain is 1.0 (z = 5).
+        let heavy = interior_level(lawn_mesh, true, 1.0 + lift);
+        let (mx, mz) = midpoint(&heavy[0]);
+        let ground = project
+            .topo_height_at(project.document().active_level_id().unwrap(), mx, mz, None)
+            .unwrap();
+        assert!(
+            (ground - 1.0).abs() < 2e-2,
+            "lawn contour follows the terrain, ground {ground} at {mx},{mz}"
+        );
+        assert!(
+            lawn_mesh.minor_edge_count() + heavy.len() < lawn_mesh.triangle_count(),
+            "contours stay sparser than the draped triangulation"
+        );
+
+        // A path rests higher, on the same plan curves.
+        let path_lift = DRAPE_CLEARANCE + PATH_ON_LAWN + 0.05;
+        let path_mesh = project.document().get_mesh(path).unwrap();
+        assert_isoline(path_mesh, true, 1.0 + path_lift);
+        assert!(
+            (path_lift - lift - PATH_ON_LAWN).abs() < 1e-9,
+            "path lines sit above the lawn"
+        );
+
+        // The plaza is flat. Its triangles stay a level pad; the terrain
+        // isolines are drawn on that top, so the pad carries the relief.
+        let plaza_mesh = project.document().get_mesh(plaza).unwrap();
+        let mut ys: Vec<f32> = plaza_mesh.positions.chunks(3).map(|p| p[1]).collect();
+        ys.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        let span = ys.last().unwrap() - ys.first().unwrap();
+        assert!((span - 0.1).abs() < 1e-2, "plaza thickness stays {span}");
+        let top = *ys.last().unwrap() as f64;
+        assert_isoline(plaza_mesh, false, top);
+        assert_isoline(plaza_mesh, true, top);
+        // This plane's contours are constant z. A pad diagonal is not.
+        let across: Vec<_> = interior_level(plaza_mesh, true, top)
+            .into_iter()
+            .filter(|[a, b]| (a[2] - b[2]).abs() < 0.05)
+            .collect();
+        assert!(!across.is_empty(), "plaza is missing the heavy contour");
+        let (_, pz) = midpoint(&across[0]);
+        assert!(
+            (pz - 5.0).abs() < 0.15,
+            "plaza heavy line is the 1 m terrain contour, z {pz}"
+        );
+
+        // A finer step redraws the covering. An unrelated wall edit does not.
+        let before = lawn_mesh.minor_edge_count();
+        project
+            .update_element(
+                terrain,
+                Some(ParamMap::new().with("contour_interval", ParamValue::Length(0.25))),
+                None,
+                true,
+            )
+            .unwrap();
+        let finer = project
+            .document()
+            .get_mesh(lawn)
+            .unwrap()
+            .minor_edge_count();
+        assert!(
+            finer > before,
+            "contour interval edit redraws the lawn ({before} → {finer})"
+        );
+        let held = project
+            .document()
+            .get_mesh(lawn)
+            .unwrap()
+            .minor_edges
+            .clone();
+        let wall = project
+            .create_element(
+                "apex.wall",
+                crate::placement::Placement::line(
+                    Vec3::new(0.0, 0.0, 12.0),
+                    Vec3::new(4.0, 0.0, 12.0),
+                ),
+                ParamMap::new(),
+            )
+            .unwrap();
+        project
+            .update_element(
+                wall,
+                Some(ParamMap::new().with("height", ParamValue::Length(4.0))),
+                None,
+                true,
+            )
+            .unwrap();
+        assert_eq!(
+            held,
+            project.document().get_mesh(lawn).unwrap().minor_edges,
+            "a wall edit must not rebuild covering contours"
+        );
+    }
+
+    /// Constant-elevation segments in `edges` (heavy) or `minor_edges`.
+    fn isolines(mesh: &TriangleMesh, heavy: bool, y: f64) -> Vec<[[f32; 3]; 2]> {
+        let buf = if heavy {
+            &mesh.edges
+        } else {
+            &mesh.minor_edges
+        };
+        buf.chunks(6)
+            .filter(|e| e.len() == 6)
+            .map(|e| [[e[0], e[1], e[2]], [e[3], e[4], e[5]]])
+            .filter(|[a, b]| {
+                (f64::from(a[1]) - y).abs() < 2e-2 && (f64::from(b[1]) - y).abs() < 2e-2
+            })
+            .filter(|[a, b]| (a[0] - b[0]).abs() > 1e-3 || (a[2] - b[2]).abs() > 1e-3)
+            .collect()
+    }
+
+    fn interior_level(mesh: &TriangleMesh, heavy: bool, y: f64) -> Vec<[[f32; 3]; 2]> {
+        isolines(mesh, heavy, y)
+            .into_iter()
+            .filter(|[a, b]| {
+                let (mx, mz) = (
+                    (f64::from(a[0] + b[0])) * 0.5,
+                    (f64::from(a[2] + b[2])) * 0.5,
+                );
+                mx > 2.2 && mx < 7.8 && mz > 2.2 && mz < 7.8
+            })
+            .collect()
+    }
+
+    fn midpoint(seg: &[[f32; 3]; 2]) -> (f64, f64) {
+        (
+            f64::from(seg[0][0] + seg[1][0]) * 0.5,
+            f64::from(seg[0][2] + seg[1][2]) * 0.5,
+        )
+    }
+
+    fn assert_isoline(mesh: &TriangleMesh, heavy: bool, y: f64) {
+        let found = interior_level(mesh, heavy, y);
+        assert!(
+            !found.is_empty(),
+            "missing {} contour near {y} (edges {}, minor {})",
+            if heavy { "major" } else { "minor" },
+            mesh.edge_count(),
+            mesh.minor_edge_count()
+        );
     }
 
     #[test]

@@ -226,7 +226,7 @@ impl Project {
 
     /// (minor, major) contour intervals. Minor is always on (clamped to a
     /// small minimum); a major interval below the minor draws no heavy lines.
-    fn contour_intervals(&self, element: &Element) -> (f64, f64) {
+    pub(super) fn contour_intervals(&self, element: &Element) -> (f64, f64) {
         const MIN_INTERVAL: f64 = 0.05;
         let params = self
             .registry

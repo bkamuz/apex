@@ -277,7 +277,7 @@ export const en: MessageCatalog = {
     'Place a line seated on the terrain. Fence and Curb are species of this genus.',
   'component.apex.gate.title': 'Place a gate in a fence or a site line.',
   'component.apex.site_surface.title':
-    'Place a site surface: lawn, path, gravel, paving, or driveway. Soft surfaces follow the terrain.',
+    'Place a site surface: lawn, path, gravel, paving, or driveway. Soft surfaces follow the terrain, and every covering draws the terrain contour lines.',
   'component.apex.terrain.title': 'Place terrain from height points.',
   'component.apex.bench.title': 'Place a bench.',
   'component.apex.tree.title': 'Place a tree.',

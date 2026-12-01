@@ -3,13 +3,15 @@
 //! The outline is clipped against each terrain facet, so the result follows
 //! the triangulation (ridges and valleys inside the outline), not a single
 //! plane through the boundary vertices. The crust is a thin vertical shell
-//! lifted off the terrain. Drawn edges are the outline only: plan view stays
-//! the 2D boundary, and the 3D view does not show every facet edge.
+//! lifted off the terrain. The crust's own edges are the outline only.
+//! Contour lines are a separate pass: the same isolines as the terrain,
+//! lifted onto the crust, not the facet edges.
 
 use std::collections::{HashMap, HashSet};
 
 use crate::mesh::TriangleMesh;
 use crate::prism::triangulate_shape;
+use crate::shaped::{ContourLines, SurfaceMesh};
 
 /// One terrain facet, world coordinates, `y` up. Plan projection is XZ.
 #[derive(Debug, Clone, Copy)]
@@ -479,9 +481,26 @@ impl DrapedPatch {
         None
     }
 
+    /// Isolines of this patch at the terrain's contour steps.
+    ///
+    /// The same march as [`SurfaceMesh::contour_lines`]: light lines every
+    /// `minor`, heavy ones every `major`. Heights are the patch itself
+    /// (before the crust lift), so a constant vertical lift keeps the lines
+    /// on the crust and in plan with the terrain.
+    pub fn contour_lines(&self, minor: f64, major: f64) -> ContourLines {
+        SurfaceMesh {
+            points: self.points.clone(),
+            triangles: self.triangles.clone(),
+            boundary: Vec::new(),
+        }
+        .contour_lines(minor, major)
+    }
+
     /// Thin shell: bottom is `clearance` above the patch, top is another
     /// `thickness` above that. Edges are the outline (and vertical corners),
-    /// never the interior triangulation.
+    /// never the interior triangulation. Contour lines are added by the
+    /// document, on the crust top, so a covering does not turn into a
+    /// wireframe of every facet.
     pub fn crust(&self, clearance: f64, thickness: f64) -> TriangleMesh {
         let thickness = thickness.max(1e-4);
         let clearance = clearance.max(0.0);
@@ -693,6 +712,34 @@ mod tests {
                     .abs()
             })
             .sum()
+    }
+
+    #[test]
+    fn contour_lines_follow_the_slope_not_every_facet_edge() {
+        let poly = [[2.0, 2.0], [8.0, 2.0], [8.0, 8.0], [2.0, 8.0]];
+        let patch = drape_polygon(&poly, &plane()).expect("drape");
+        let lines = patch.contour_lines(0.5, 1.0);
+        let level = |segs: &[[[f64; 3]; 2]]| {
+            let mut ys: Vec<i64> = segs
+                .iter()
+                .map(|&[a, b]| {
+                    assert!((a[1] - b[1]).abs() < 1e-6, "isoline must be level");
+                    (a[1] * 10.0).round() as i64
+                })
+                .collect();
+            ys.sort_unstable();
+            ys.dedup();
+            ys
+        };
+        // y = 0.2·z over z = 2..8 → 0.4..1.6. Steps 0.5 and 1.5 are light;
+        // 1.0 is heavy. Not the triangle edges of the plane.
+        assert_eq!(level(&lines.minor), vec![5, 15]);
+        assert_eq!(level(&lines.major), vec![10]);
+        let n = lines.minor.len() + lines.major.len();
+        assert!(
+            n < patch.triangles.len() * 3,
+            "isolines {n} should not be the triangulation"
+        );
     }
 
     #[test]
