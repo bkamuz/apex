@@ -1,10 +1,12 @@
 /**
  * Projection button icon (Luch «Proj-Switch C5 Final»): a box in perspective
  * and in orthographic view, hidden edges dimmed. `animate` morphs with SMIL
- * for 0.4 s. At rest, and with prefers-reduced-motion, CSS shows the end state.
+ * for the same 0.4 s ease as the camera dolly. At rest, and with
+ * prefers-reduced-motion, CSS shows the end state.
  */
+import { PROJECTION_DURATION_MS, PROJECTION_EASE_SPLINE } from '../viewport/projectionMotion';
 
-export const PROJECTION_DURATION_MS = 400;
+export { PROJECTION_DURATION_MS };
 
 interface Box {
   front: string;
@@ -26,7 +28,7 @@ const PERSPECTIVE: Box = {
 const STROKE = `fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round" stroke-linecap="round" stroke-miterlimit="4"`;
 
 const anim = (from: string, to: string): string =>
-  `<animate attributeName="d" dur="0.4s" fill="freeze" calcMode="spline" keyTimes="0;1" keySplines="0.42 0 0.58 1" values="${from};${to}" begin="0s"/>`;
+  `<animate attributeName="d" dur="${PROJECTION_DURATION_MS / 1000}s" fill="freeze" calcMode="spline" keyTimes="0;1" keySplines="${PROJECTION_EASE_SPLINE}" values="${from};${to}" begin="0s"/>`;
 
 function edges(from: Box, to: Box, motion: boolean): string {
   const shown = motion ? from : to;

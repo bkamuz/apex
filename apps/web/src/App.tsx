@@ -2006,7 +2006,7 @@ export default function App() {
 
   const setProjectionMode = useCallback((mode: ProjectionMode) => {
     setProjection(mode);
-    rendererRef.current?.setProjection(mode);
+    rendererRef.current?.setProjection(mode, { animate: true });
   }, []);
 
   const setViewNavigationMode = useCallback((mode: ViewNavigationMode) => {

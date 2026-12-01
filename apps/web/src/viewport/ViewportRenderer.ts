@@ -2,11 +2,19 @@
 
 import {
   aabbCenter,
+  CAMERA_FOVY,
   perspectiveFitDistance,
   planFitDistance,
   sanitizeAabb,
   type Aabb,
 } from './fitView';
+import {
+  prefersReducedMotion,
+  scaledProjectionHeight,
+  startProjectionSwitch,
+  stepProjectionMotion,
+  type ProjectionMotion,
+} from './projectionMotion';
 import { PLAN_STYLES, effectiveLineWidthPx, type PlanStyle, type Rgba } from './planStyle';
 import { DEFAULT_ALBEDO, type Rgb } from './appearance';
 import { VIEWPORT_THEMES, themeStore, type ResolvedTheme, type ViewportTheme } from '../theme/theme';
@@ -75,9 +83,6 @@ const DEFAULT_CAMERA: CameraState = {
   yaw: 0.7,
   pitch: 0.55,
 };
-
-/** Vertical FOV for perspective; also sizes the ortho frustum from `distance`. */
-const CAMERA_FOVY = (50 * Math.PI) / 180;
 
 const MMB_DBLCLICK_MS = 400;
 const MMB_DBLCLICK_PX = 8;
@@ -1116,6 +1121,11 @@ export class ViewportRenderer {
   };
   /** CAD default: parallel projection (axonometric when pitched/yawed). */
   private projection: ProjectionMode = 'orthographic';
+  /**
+   * Dolly between ortho and perspective. The stored distance stays the resting
+   * one; each frame only overrides the eye distance and the field of view.
+   */
+  private projectionMotion: ProjectionMotion | null = null;
   private viewNavigation: ViewNavigationMode = '3d';
   private saved3dView: Saved3DView | null = null;
   /** Horizontal plan cut height (world Y); defaults with active level elevation. */
@@ -1390,6 +1400,7 @@ export class ViewportRenderer {
 
   /** Replace camera pose fields (tests / view presets). Keeps unspecified fields. */
   setCamera(state: Partial<CameraState>): void {
+    this.finishProjectionMotion();
     if (state.target) {
       this.camera.target = [state.target[0], state.target[1], state.target[2]];
     }
@@ -1423,12 +1434,28 @@ export class ViewportRenderer {
   }
 
   getProjection(): ProjectionMode {
+    if (this.projectionMotion) {
+      return this.projectionMotion.toOrtho ? 'orthographic' : 'perspective';
+    }
     return this.projection;
   }
 
-  setProjection(mode: ProjectionMode): void {
+  /**
+   * User switches (`animate`) dolly for 0.4 s. Saved views and tab restore
+   * omit the flag and cut over at once. A click mid-dolly finishes that
+   * switch, then starts toward `mode` when it is not already the result.
+   */
+  setProjection(mode: ProjectionMode, options?: { animate?: boolean }): void {
     if (this.viewNavigation === 'plan') return;
-    this.projection = mode;
+    this.finishProjectionMotion();
+    const started = startProjectionSwitch(this.projection, mode, this.camera.distance, performance.now(), {
+      animate: options?.animate === true,
+      reducedMotion: prefersReducedMotion(),
+      hasViewport: this.canvas.clientWidth >= 1 && this.canvas.clientHeight >= 1,
+    });
+    this.projection = started.projection;
+    this.projectionMotion = started.motion;
+    this.frameMats = null;
   }
 
   getViewNavigation(): ViewNavigationMode {
@@ -1452,6 +1479,7 @@ export class ViewportRenderer {
    */
   setViewNavigation(mode: ViewNavigationMode): void {
     if (mode === this.viewNavigation) return;
+    this.finishProjectionMotion();
     if (mode === 'plan') {
       this.saved3dView = {
         camera: {
@@ -1498,6 +1526,7 @@ export class ViewportRenderer {
   }
 
   fitViewExtents(): void {
+    this.finishProjectionMotion();
     if (!this.sceneAabb) return;
     const aabb = this.sceneAabb;
     if (this.viewNavigation === 'plan') {
@@ -1516,6 +1545,7 @@ export class ViewportRenderer {
 
   /** Restore the default home camera pose (keeps projection mode). */
   resetCamera(): void {
+    this.finishProjectionMotion();
     if (this.viewNavigation === 'plan') {
       this.camera.yaw = 0;
       this.camera.pitch = PLAN_PITCH;
@@ -1654,6 +1684,7 @@ export class ViewportRenderer {
   }
 
   fitToAabb(min: [number, number, number], max: [number, number, number]): void {
+    this.finishProjectionMotion();
     const aabb = sanitizeAabb({ min, max });
     if (!aabb) return;
     const center = aabbCenter(aabb);
@@ -2396,6 +2427,7 @@ export class ViewportRenderer {
     anchorZM: number,
     cutY: number,
   ): void {
+    this.finishProjectionMotion();
     const mmPerM = 1000 / Math.max(1, scaleDenominator);
     const halfH_m = heightMm / 2 / mmPerM;
     const halfW_m = widthMm / 2 / mmPerM;
@@ -2646,10 +2678,12 @@ export class ViewportRenderer {
       const factor = this.pinchStartSpan / span;
       const minDist = MIN_CAMERA_DISTANCE;
       const maxDist = maxCameraDistance(this.sceneExtent);
+      const before = this.camera.distance;
       this.camera.distance = Math.max(
         minDist,
         Math.min(maxDist, this.pinchStartDistance * factor),
       );
+      this.scaleProjectionMotion(before, this.camera.distance);
     }
   }
 
@@ -2689,12 +2723,14 @@ export class ViewportRenderer {
   }
 
   private applyZoomFactor(factor: number): void {
+    const before = this.camera.distance;
     const minDist = MIN_CAMERA_DISTANCE;
     const maxDist = maxCameraDistance(this.sceneExtent);
     this.camera.distance = Math.max(
       minDist,
-      Math.min(maxDist, this.camera.distance * factor),
+      Math.min(maxDist, before * factor),
     );
+    this.scaleProjectionMotion(before, this.camera.distance);
     this.frameMats = null;
   }
 
@@ -2766,8 +2802,57 @@ export class ViewportRenderer {
     return [nearPt[0] + dir[0] * t, nearPt[1] + dir[1] * t, nearPt[2] + dir[2] * t];
   }
 
-  private eyePosition(): [number, number, number] {
-    const { target, distance, yaw, pitch } = this.camera;
+  /** Jump to the end of a dolly. Pose edits (fit, snap, reset) call this first. */
+  private finishProjectionMotion(): void {
+    const motion = this.projectionMotion;
+    if (!motion) return;
+    const step = stepProjectionMotion(motion, motion.startedAt + 1e9, false);
+    this.projectionMotion = null;
+    this.projection = step.projection;
+    this.frameMats = null;
+  }
+
+  /** Wheel and pinch keep the dolly's target-plane size on the new distance. */
+  private scaleProjectionMotion(before: number, after: number): void {
+    const motion = this.projectionMotion;
+    if (!motion) return;
+    motion.height = scaledProjectionHeight(motion.height, before, after);
+  }
+
+  /**
+   * Perspective frame of the dolly, or null once it has handed off to the
+   * resting ortho or perspective camera. Does not write `camera.distance`.
+   * The `camera` prefix keeps this per-frame sample off the redraw wrapper.
+   */
+  private cameraProjectionDolly(now: number): { distance: number; fov: number } | null {
+    const motion = this.projectionMotion;
+    if (!motion) return null;
+    const step = stepProjectionMotion(motion, now, false);
+    if (step.done) {
+      this.finishProjectionMotion();
+      return null;
+    }
+    return { distance: step.distance, fov: step.fov };
+  }
+
+  /** Distance from the orbit target to the far corner of the scene. */
+  private cameraSceneDepth(): number {
+    const aabb = this.sceneAabb;
+    if (!aabb) return Math.max(this.sceneExtent, 1);
+    const t = this.camera.target;
+    let max = 1;
+    for (const x of [aabb.min[0], aabb.max[0]]) {
+      for (const y of [aabb.min[1], aabb.max[1]]) {
+        for (const z of [aabb.min[2], aabb.max[2]]) {
+          max = Math.max(max, Math.hypot(x - t[0], y - t[1], z - t[2]));
+        }
+      }
+    }
+    return max;
+  }
+
+  private eyePosition(distance: number): [number, number, number] {
+    const { target, yaw, pitch } = this.camera;
     // Exact above-target eye — avoid cos(π/2) float noise leaving a Z offset.
     if (this.viewNavigation === 'plan') {
       return [target[0], target[1] + distance, target[2]];
@@ -2792,6 +2877,9 @@ export class ViewportRenderer {
       this.camera.yaw = 0;
       this.camera.pitch = PLAN_PITCH;
     }
+    const dolly = plan ? null : this.cameraProjectionDolly(performance.now());
+    const eyeDistance = dolly?.distance ?? this.camera.distance;
+    const fovy = dolly?.fov ?? CAMERA_FOVY;
     const aspect = this.canvas.clientWidth / Math.max(1, this.canvas.clientHeight);
     // Depth range follows the view (and a soft scene cap), never the raw grid
     // AABB — kilometre walls used to force enormous near/far and trash precision.
@@ -2801,14 +2889,15 @@ export class ViewportRenderer {
       Math.min(this.sceneExtent, this.camera.distance * 40),
       40,
     );
-    // Ortho half-extents match the perspective frustum at `distance` so wheel zoom
-    // and mode switches keep the same framing.
+    // Ortho half-extents match the perspective frustum at the resting distance,
+    // so wheel zoom and the two ends of a projection dolly share one framing.
     const halfH = this.camera.distance * Math.tan(CAMERA_FOVY / 2);
     const halfW = halfH * aspect;
 
     let near: number;
     let far: number;
-    if (this.projection === 'orthographic') {
+    const ortho = this.projection === 'orthographic' && !dolly;
+    if (ortho) {
       // Symmetric eye-space Z about the camera. A positive near plane (even 5cm)
       // still slices pitched ground/walls in axonometric views; negative near puts
       // that plane behind the eye so nothing in front is near-clipped.
@@ -2821,6 +2910,16 @@ export class ViewportRenderer {
       );
       near = -depth;
       far = depth;
+    } else if (dolly && eyeDistance > this.camera.distance + 1e-3) {
+      // Pulled back, spend the depth buffer on the model. The resting field
+      // keeps the ordinary near/far so the first and last frames do not pop.
+      const restingNear = Math.max(MIN_CAMERA_DISTANCE * 0.1, Math.min(0.05, this.camera.distance * 0.25));
+      const restingFar = this.camera.distance + radius;
+      const depth = Math.max(this.cameraSceneDepth(), this.camera.distance * 2, 40);
+      near = Math.max(restingNear, eyeDistance - depth - 1);
+      if (!(near > 0 && near < eyeDistance)) near = Math.min(restingNear, eyeDistance * 0.5);
+      far = Math.max(restingFar, eyeDistance + depth + 1);
+      if (!(far > near)) far = near + Math.max(eyeDistance, 1);
     } else {
       // Keep near < distance so close zoom does not clip the look-at point when
       // the scene radius is huge (distance - radius would be largely negative).
@@ -2828,13 +2927,12 @@ export class ViewportRenderer {
       far = this.camera.distance + radius;
     }
 
-    const proj =
-      this.projection === 'orthographic'
-        ? mat4Ortho(-halfW, halfW, -halfH, halfH, near, far)
-        : mat4Perspective(CAMERA_FOVY, aspect, near, far);
+    const proj = ortho
+      ? mat4Ortho(-halfW, halfW, -halfH, halfH, near, far)
+      : mat4Perspective(fovy, aspect, near, far);
     // Plan: eye is directly above the target; world-Y up is parallel to the view
     // axis, so use −Z as view-up (matches yaw=0: +X right, −Z screen-up).
-    const eye = this.eyePosition();
+    const eye = this.eyePosition(eyeDistance);
     const view = mat4LookAt(eye, this.camera.target, plan ? PLAN_UP : [0, 1, 0]);
     const viewProj = mat4Multiply(proj, view);
     const viewProjInv = invertMat4(viewProj) ?? mat4Identity();
@@ -3387,6 +3485,7 @@ export class ViewportRenderer {
   private loop = (): void => {
     this.raf = requestAnimationFrame(this.loop);
     const m = this.buildCameraMatrices();
+    if (this.projectionMotion) this.needsDraw = true;
     const sig = `${this.canvas.width}x${this.canvas.height}|${Array.prototype.join.call(m.viewProj, ',')}`;
     if (!this.needsDraw && sig === this.lastDrawSig) return;
     this.needsDraw = false;
