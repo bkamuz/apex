@@ -7,7 +7,7 @@ import {
   GIZMO_PRESSED_Z,
   cameraBasis,
   gizmoBottomPx,
-  gizmoRightPx,
+  placeCameraGizmo,
   poseHandle,
   smoothstep,
   snapYawPitch,
@@ -112,13 +112,37 @@ test('snap ease is smoothstep and takes the short yaw path', () => {
   assert.ok(Math.abs(mid.yaw - (3 + wrapped * 0.5)) < 1e-9);
 });
 
-test('gizmo clears the tool panel and the mobile menu button', () => {
-  assert.equal(gizmoRightPx(1000, 880), 132);
-  assert.equal(gizmoRightPx(1000, 1100), 12);
-  assert.equal(gizmoRightPx(1000, null), 12);
+test('gizmo stays on the canvas corner and lifts above bottom chrome', () => {
   assert.equal(gizmoBottomPx(800, 100, 196, null), 12);
   assert.equal(gizmoBottomPx(800, 700, 796, { top: 740, left: 720, right: 790 }), 72);
   assert.equal(gizmoBottomPx(800, 100, 196, { top: 740, left: 720, right: 790 }), 12);
+
+  const host = { left: 0, top: 0, right: 1000, bottom: 800 };
+  const size = { width: 96, height: 128 };
+  const topPanel = { left: 884, top: 42, right: 988, bottom: 400 };
+  assert.deepEqual(placeCameraGizmo(host, size, topPanel, null), { right: 12, bottom: 12 });
+  assert.deepEqual(placeCameraGizmo(host, size, null, null), { right: 12, bottom: 12 });
+
+  // Tool panel anchored to the bottom of the canvas: stay on the right, sit just above it.
+  const bottomPanel = { left: 12, top: 700, right: 988, bottom: 788 };
+  assert.deepEqual(placeCameraGizmo(host, size, bottomPanel, null), { right: 12, bottom: 112 });
+  const bottomRail = { left: 880, top: 480, right: 988, bottom: 788 };
+  assert.deepEqual(placeCameraGizmo(host, size, bottomRail, null), { right: 12, bottom: 332 });
+
+  // A rail that fills the right side leaves no room above, so step left of it.
+  assert.deepEqual(placeCameraGizmo(host, size, { ...topPanel, bottom: 790 }, null), {
+    right: 128,
+    bottom: 12,
+  });
+
+  const fab = { top: 740, left: 900, right: 990 };
+  assert.deepEqual(placeCameraGizmo(host, size, topPanel, fab), { right: 12, bottom: 72 });
+  assert.deepEqual(placeCameraGizmo(host, size, bottomPanel, fab), { right: 12, bottom: 112 });
+
+  const status = { left: 0, top: 780, right: 1000, bottom: 820 };
+  assert.deepEqual(placeCameraGizmo(host, size, null, null, 12, status), { right: 12, bottom: 32 });
+  const clearStatus = { left: 0, top: 800, right: 1000, bottom: 826 };
+  assert.deepEqual(placeCameraGizmo(host, size, topPanel, null, 12, clearStatus), { right: 12, bottom: 12 });
 });
 
 test('projection icon shows the current view and morphs on a switch', () => {

@@ -64,6 +64,77 @@ await open3d();
 const gizmo = page.getByTestId('camera-gizmo');
 await gizmo.waitFor({ state: 'visible' });
 check('visible in 3D', await gizmo.isVisible());
+
+async function gizmoLayout() {
+  return page.evaluate(() => {
+    const gizmoEl = document.querySelector('[data-testid="camera-gizmo"]');
+    const canvas = document.querySelector('[data-testid="viewport-canvas"]');
+    const panel = document.querySelector('.tool-panel');
+    const status = document.querySelector('[data-testid="statusbar"]');
+    const inspector = document.querySelector('.inspector');
+    if (!(gizmoEl instanceof HTMLElement) || !(canvas instanceof HTMLElement)) return null;
+    const g = gizmoEl.getBoundingClientRect();
+    const c = canvas.getBoundingClientRect();
+    const p = panel instanceof HTMLElement ? panel.getBoundingClientRect() : null;
+    const s = status instanceof HTMLElement ? status.getBoundingClientRect() : null;
+    const inspectorBox = inspector instanceof HTMLElement ? inspector.getBoundingClientRect() : null;
+    const overlaps = (a, b) =>
+      !!b && a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+    return {
+      gapRight: c.right - g.right,
+      gapBottom: c.bottom - g.bottom,
+      abovePanel: p ? g.bottom <= p.top : true,
+      overlapsPanel: overlaps(g, p),
+      overlapsStatus: overlaps(g, s),
+      overlapsInspector: overlaps(g, inspectorBox),
+    };
+  });
+}
+
+const layout = await gizmoLayout();
+console.log('layout', layout);
+check(
+  'gizmo sits near the canvas right edge',
+  !!layout && layout.gapRight >= 8 && layout.gapRight <= 20,
+);
+check('gizmo stays above the canvas bottom', !!layout && layout.gapBottom >= 8 && layout.gapBottom <= 20);
+check('gizmo clears the tool panel', !!layout && !layout.overlapsPanel);
+check('gizmo clears the status bar', !!layout && !layout.overlapsStatus);
+check('gizmo clears the properties panel', !!layout && !layout.overlapsInspector);
+await shot('house-gizmo-right.png');
+
+// The tool panel is moving to the bottom on another branch. Simulate that
+// anchor here and restore it — this PR must not leave the panel there.
+await page.evaluate(() => {
+  const panel = document.querySelector('.tool-panel');
+  if (!(panel instanceof HTMLElement)) return;
+  panel.style.top = 'auto';
+  panel.style.bottom = '12px';
+});
+await page.waitForTimeout(100);
+const bottomLayout = await gizmoLayout();
+console.log('bottom-panel layout', bottomLayout);
+check(
+  'gizmo stays on the right above a bottom tool panel',
+  !!bottomLayout &&
+    bottomLayout.gapRight >= 8 &&
+    bottomLayout.gapRight <= 20 &&
+    bottomLayout.abovePanel &&
+    !bottomLayout.overlapsPanel &&
+    !bottomLayout.overlapsInspector,
+);
+await page.evaluate(() => {
+  const panel = document.querySelector('.tool-panel');
+  if (!(panel instanceof HTMLElement)) return;
+  panel.style.top = '';
+  panel.style.bottom = '';
+});
+await page.waitForTimeout(100);
+const restored = await gizmoLayout();
+check(
+  'gizmo returns to the corner when the panel is back on top',
+  !!restored && restored.gapRight >= 8 && restored.gapRight <= 20 && restored.gapBottom >= 8 && restored.gapBottom <= 20,
+);
 check('view-axon present once in 3D', (await page.getByTestId('view-axon').count()) === 1);
 check('view-persp present once in 3D', (await page.getByTestId('view-persp').count()) === 1);
 check('locale is Russian', (await page.getByTestId('status-language').innerText()).includes('RU'));

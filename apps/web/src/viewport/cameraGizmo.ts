@@ -177,12 +177,11 @@ export function stepSnapPose(from: YawPitch, to: YawPitch, progress: number): Ya
   };
 }
 
-/** CSS `right` so the gizmo sits `gap` px left of the tool panel when the panel overlaps the host. */
-export function gizmoRightPx(hostRight: number, panelLeft: number | null, gap = 12): number {
-  if (panelLeft == null) return gap;
-  const overlap = hostRight - panelLeft;
-  if (overlap > 0) return overlap + gap;
-  return gap;
+export interface GizmoBox {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
 }
 
 /**
@@ -199,4 +198,87 @@ export function gizmoBottomPx(
   const overlapX = gizmoLeft < fab.right && gizmoRight > fab.left;
   if (!overlapX) return gap;
   return Math.max(gap, hostBottom - fab.top + gap);
+}
+
+function boxAt(
+  host: GizmoBox,
+  size: { width: number; height: number },
+  right: number,
+  bottom: number,
+): GizmoBox {
+  const gizmoRight = host.right - right;
+  const gizmoBottom = host.bottom - bottom;
+  return {
+    left: gizmoRight - size.width,
+    top: gizmoBottom - size.height,
+    right: gizmoRight,
+    bottom: gizmoBottom,
+  };
+}
+
+function intersects(a: GizmoBox, b: GizmoBox): boolean {
+  return a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+}
+
+function fitsHost(host: GizmoBox, box: GizmoBox): boolean {
+  return box.top >= host.top - 1 && box.left >= host.left - 1 && box.right <= host.right + 1 && box.bottom <= host.bottom + 1;
+}
+
+/**
+ * Screen anchor for the camera gizmo.
+ *
+ * Prefer `gap` from the host's right and bottom edges, which keeps it above
+ * the status bar and inside the canvas (clear of Properties). Bottom chrome
+ * that covers that corner — the mobile menu button, the status bar when it
+ * overlaps the canvas, and the tool panel once it sits on the bottom — lifts
+ * the gizmo by `gap` instead of sliding it left. Left of the panel is only a
+ * fallback when the panel fills the right side and there is no room above it.
+ */
+export function placeCameraGizmo(
+  host: GizmoBox,
+  size: { width: number; height: number },
+  panel: GizmoBox | null,
+  fab: { top: number; left: number; right: number } | null,
+  gap = 12,
+  status: GizmoBox | null = null,
+): { right: number; bottom: number } {
+  const bars = [panel, status].filter((bar): bar is GizmoBox => bar != null);
+
+  const solve = (right: number) => {
+    let bottom = gap;
+    let box = boxAt(host, size, right, bottom);
+    const fabBottom = gizmoBottomPx(host.bottom, box.left, box.right, fab, gap);
+    if (fabBottom > bottom) {
+      const lifted = boxAt(host, size, right, fabBottom);
+      if (fitsHost(host, lifted)) {
+        bottom = fabBottom;
+        box = lifted;
+      }
+    }
+    for (let pass = 0; pass < bars.length; pass += 1) {
+      let progressed = false;
+      for (const bar of bars) {
+        if (!intersects(box, bar)) continue;
+        const liftedBottom = host.bottom - bar.top + gap;
+        if (liftedBottom <= bottom) continue;
+        const lifted = boxAt(host, size, right, liftedBottom);
+        if (!fitsHost(host, lifted) || intersects(lifted, bar)) continue;
+        bottom = liftedBottom;
+        box = lifted;
+        progressed = true;
+      }
+      if (!progressed) break;
+    }
+    return { right, bottom };
+  };
+
+  const atEdge = solve(gap);
+  if (!panel || !intersects(boxAt(host, size, atEdge.right, atEdge.bottom), panel)) return atEdge;
+
+  const overlap = host.right - panel.left;
+  if (overlap <= 0) return atEdge;
+  const stepped = solve(overlap + gap);
+  const steppedBox = boxAt(host, size, stepped.right, stepped.bottom);
+  if (fitsHost(host, steppedBox) && !intersects(steppedBox, panel)) return stepped;
+  return atEdge;
 }
