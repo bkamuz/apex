@@ -61,6 +61,14 @@ export const TOOL_ICONS = {
   curtainWall: 'curtain-wall',
   foundation: 'foundation',
   wallOpening: 'wall-opening',
+  // Floating type rail. Object tools keep their own glyphs (wall, column, …).
+  typeSelect: 'type-select',
+  typeLinear: 'type-linear',
+  typePoint: 'type-point',
+  typeArea: 'type-area',
+  typeGrids: 'type-grids',
+  typeAnnotation: 'type-annotation',
+  typeModify: 'type-modify',
 } as const;
 
 export type ToolIconName = (typeof TOOL_ICONS)[keyof typeof TOOL_ICONS];

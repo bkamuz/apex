@@ -15,7 +15,7 @@ from PIL import Image, ImageDraw, ImageFont  # noqa: E402
 
 import engine  # noqa: E402
 from generate import catalog  # noqa: E402
-from meta import FUTURE, GENUS, GENUS_ALIAS, MAIN  # noqa: E402
+from meta import FUTURE, GENUS, GENUS_ALIAS, MAIN, TYPE  # noqa: E402
 
 OUT = os.path.join(HERE, 'previews')
 LIGHT = ('#f6f5f2', '#1f2328')
@@ -66,7 +66,9 @@ def write_manifest():
 
 def sections():
     e = entries()
-    return [('Главная лента / Main ribbon', [x for x in e if x[0] == 'main' and x[4] != 'future']),
+    type_ids = {i for i, *_ in TYPE}
+    return [('Главная лента / Main ribbon', [x for x in e if x[0] == 'main' and x[4] != 'future' and x[1] not in type_ids]),
+            ('Типы инструментов / Tool types', [x for x in e if x[1] in type_ids]),
             ('БУДУЩИЕ / FUTURE tools', [x for x in e if x[4] == 'future']),
             ('Редактор рода / Genus editor ribbon', [x for x in e if x[0] == 'genus'])]
 
@@ -141,7 +143,7 @@ def toolbar_mock(svgs, path):
 
 def entries():
     """(kind, id, ru, en, status)"""
-    out = [('main', i, ru, en, st) for i, ru, en, st, _ in MAIN + FUTURE]
+    out = [('main', i, ru, en, st) for i, ru, en, st, _ in MAIN + FUTURE + TYPE]
     out += [('genus', g, ru, en, 'genus') for g, ru, en, _ in GENUS]
     return out
 

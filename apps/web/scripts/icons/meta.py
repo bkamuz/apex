@@ -49,6 +49,18 @@ FUTURE = [
  ('foundation', 'Фундамент', 'Foundation', 'future', 'planned'),
  ('wall-opening', 'Проём в стене', 'Wall opening', 'future', 'planned (today only slab opening exists)'),
 ]
+# Floating type rail. Prefixed so they do not collide with MAIN ids or the
+# genus-editor `point` / `line` glyphs. Drawings: typebar.py. RU/EN match the
+# existing toolPanel.type.* button labels.
+TYPE = [
+ ('type-select', 'Выбор', 'Select', 'current', 'type rail'),
+ ('type-linear', 'Линейный', 'Linear', 'current', 'type rail'),
+ ('type-point', 'Точка', 'Point', 'current', 'type rail'),
+ ('type-area', 'Область', 'Area', 'current', 'type rail'),
+ ('type-grids', 'Оси и уровни', 'Grids & levels', 'current', 'type rail'),
+ ('type-annotation', 'Аннотации', 'Annotation', 'current', 'type rail'),
+ ('type-modify', 'Изменить', 'Modify', 'current', 'type rail'),
+]
 GENUS = [  # genus editor ribbon, GenusIcon names (camelCase in repo) -> kebab ids
  ('select', 'Выбор', 'Select', 'select'),
  ('plane', 'Плоскость', 'Plane', 'plane'),
