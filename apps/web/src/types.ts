@@ -677,6 +677,8 @@ export interface SceneDto {
   view_annotations?: ViewAnnotationDto[];
   /** Door swing / window glazing segment pairs on the active level. */
   plan_symbols?: Vec3[];
+  /** Pick id of the element that draws each plan symbol segment (one per point pair). */
+  plan_symbol_picks?: number[];
   levels: LevelDto[];
   active_level_id: string | null;
   version: number;

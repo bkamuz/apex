@@ -814,7 +814,7 @@ export default function App() {
         fitCamera,
       });
       syncLevelPlanes(renderer, next);
-      renderer.setPlanSymbols(next.plan_symbols?.length ? next.plan_symbols : null);
+      renderer.setPlanSymbols(next.plan_symbols?.length ? next.plan_symbols : null, next.plan_symbol_picks);
       if (syncGizmos) {
         syncReferenceGizmos(next.references ?? []);
         syncGridAxisGizmos(next.grid_axes ?? []);
@@ -858,7 +858,7 @@ export default function App() {
         planOrderByPick: planOrderByPick(next.elements ?? []),
         fitCamera: false,
       });
-      renderer.setPlanSymbols(next.plan_symbols?.length ? next.plan_symbols : null);
+      renderer.setPlanSymbols(next.plan_symbols?.length ? next.plan_symbols : null, next.plan_symbol_picks);
       const segs = viewId ? viewAnnotationSegments(next, viewId) : [];
       renderer.setViewAnnotationOverlays(segs.length >= 2 ? segs : null);
     },

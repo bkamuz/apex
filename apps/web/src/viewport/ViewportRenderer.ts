@@ -1,5 +1,6 @@
 /** Flat-buffer WebGL2 renderer — solid + CAD edges, pick by triangle id. */
 
+import { symbolHit, symbolLoops, type SymbolLoop } from './planSymbolHit';
 import {
   aabbCenter,
   perspectiveFitDistance,
@@ -1105,6 +1106,18 @@ export class ViewportRenderer {
   private planSymbolVao: WebGLVertexArrayObject;
   private planSymbolBuf: WebGLBuffer;
   private planSymbolCount = 0;
+  /** Plan symbols with their owner, so hover and selection can recolour them. */
+  private planSymbolLines: Float32Array = new Float32Array(0);
+  private planSymbolPicks: ArrayLike<number> = [];
+  private planMarkVao: WebGLVertexArrayObject;
+  private planMarkBuf: WebGLBuffer;
+  private planMarkCount = 0;
+  private planHoverVao: WebGLVertexArrayObject;
+  private planHoverBuf: WebGLBuffer;
+  private planHoverCount = 0;
+  private planMarkSig = '';
+  private planSymbolLoops: SymbolLoop[] = [];
+  private planOrders: ReadonlyMap<number, number> | undefined;
   private sectionCutLineVao: WebGLVertexArrayObject;
   private sectionCutLineBuf: WebGLBuffer;
   private sectionCutLineCount = 0;
@@ -1354,6 +1367,12 @@ export class ViewportRenderer {
     this.planSymbolVao = gl.createVertexArray()!;
     this.planSymbolBuf = gl.createBuffer()!;
     this.bindThickLineVao(this.planSymbolVao, this.planSymbolBuf);
+    this.planMarkVao = gl.createVertexArray()!;
+    this.planMarkBuf = gl.createBuffer()!;
+    this.bindThickLineVao(this.planMarkVao, this.planMarkBuf);
+    this.planHoverVao = gl.createVertexArray()!;
+    this.planHoverBuf = gl.createBuffer()!;
+    this.bindThickLineVao(this.planHoverVao, this.planHoverBuf);
     this.sectionCutLineVao = gl.createVertexArray()!;
     this.sectionCutLineBuf = gl.createBuffer()!;
     this.bindThickLineVao(this.sectionCutLineVao, this.sectionCutLineBuf);
@@ -1592,6 +1611,7 @@ export class ViewportRenderer {
     const emissives = data.emissiveByPick;
     const washes = data.planWashByPick;
     const orders = data.planOrderByPick;
+    this.planOrders = orders;
     const orderPerVertex = new Float32Array(vertCount);
     this.pickCenterSum.clear();
     for (let t = 0; t < triCount; t++) {
@@ -1966,13 +1986,47 @@ export class ViewportRenderer {
     );
   }
 
-  /** Door swing arcs / window glazing (segment pairs); drawn in Plan only. */
-  setPlanSymbols(lines: Vec3[] | null): void {
+  /**
+   * Door swing arcs / window glazing / tree canopies (segment pairs); drawn
+   * in Plan only. `picks` holds the owner's pick id per segment, so a hovered
+   * or selected element's symbol is drawn in the outline colour.
+   */
+  setPlanSymbols(lines: Vec3[] | null, picks?: ArrayLike<number>): void {
+    this.planMarkSig = '';
+    this.planMarkCount = 0;
+    this.planHoverCount = 0;
     if (!lines || lines.length < 2) {
       this.planSymbolCount = 0;
+      this.planSymbolLines = new Float32Array(0);
+      this.planSymbolPicks = [];
+      this.planSymbolLoops = [];
       return;
     }
-    this.planSymbolCount = this.uploadThickLines(this.planSymbolBuf, flatten(lines));
+    this.planSymbolLines = Float32Array.from(flatten(lines));
+    this.planSymbolPicks = picks ?? [];
+    this.planSymbolLoops = symbolLoops(this.planSymbolLines, this.planSymbolPicks);
+    this.planSymbolCount = this.uploadThickLines(this.planSymbolBuf, this.planSymbolLines);
+  }
+
+  /** Rebuild the recoloured symbol segments when selection or hover changed. */
+  private syncPlanSymbolMarks(): void {
+    const sig = `${this.selectedPickIds.join(',')}|${this.hoveredPickIds.join(',')}`;
+    if (sig === this.planMarkSig) return;
+    this.planMarkSig = sig;
+    const selected: number[] = [];
+    const hovered: number[] = [];
+    const segs = this.planSymbolLines;
+    for (let i = 0; i < this.planSymbolPicks.length && i * 6 + 5 < segs.length; i++) {
+      const pick = this.planSymbolPicks[i]!;
+      const into = this.selectedPickIds.includes(pick)
+        ? selected
+        : this.hoveredPickIds.includes(pick)
+          ? hovered
+          : null;
+      if (into) for (let k = 0; k < 6; k++) into.push(segs[i * 6 + k]!);
+    }
+    this.planMarkCount = selected.length ? this.uploadThickLines(this.planMarkBuf, selected) : 0;
+    this.planHoverCount = hovered.length ? this.uploadThickLines(this.planHoverBuf, hovered) : 0;
   }
 
   /** Section-cut MVP: cut line plus optional vertical fill-hint outline. */
@@ -2386,7 +2440,24 @@ export class ViewportRenderer {
 
     const id = pixel[0] | (pixel[1] << 8) | (pixel[2] << 16) | (pixel[3] << 24);
     const uid = id >>> 0;
-    return uid === 0 ? null : uid;
+    const hit = uid === 0 ? null : uid;
+    return this.symbolPick(clientX, clientY, hit) ?? hit;
+  }
+
+  /**
+   * Plan: a click inside a closed symbol outline (a tree's canopy cloud)
+   * selects its owner when the pixel shows only ground: nothing, the terrain
+   * or a covering. Benches, lights, walls and slabs under a canopy keep
+   * their click.
+   */
+  private symbolPick(clientX: number, clientY: number, hit: number | null): number | null {
+    if (this.viewNavigation !== 'plan' || this.planSymbolLoops.length === 0) return null;
+    if (hit != null && (this.planOrders?.get(hit) ?? 0) === 0) return null;
+    const ground = this.screenToGround(clientX, clientY, 0);
+    if (!ground) return null;
+    const excluded = (pick: number) =>
+      this.pickExcludeCount > 0 && this.pickExclude.subarray(0, this.pickExcludeCount).includes(pick);
+    return symbolHit(this.planSymbolLoops, ground[0], ground[2], excluded);
   }
 
   dispose(): void {
@@ -3573,6 +3644,15 @@ export class ViewportRenderer {
       // Plan symbols are 2D drafting on top of the cut: never dash them where
       // they sit "behind" the wall tops (that read as dashed walls).
       this.drawLines(this.planSymbolVao, this.planSymbolCount, this.ps.symbol, 1.4, {
+        overlay: true,
+      });
+      // Hovered (green) and selected (orange) symbols in the outline colour.
+      this.syncPlanSymbolMarks();
+      const { hover, select } = this.ps;
+      this.drawLines(this.planHoverVao, this.planHoverCount, [hover[0], hover[1], hover[2], 1], 3.0, {
+        overlay: true,
+      });
+      this.drawLines(this.planMarkVao, this.planMarkCount, [select[0], select[1], select[2], 1], 3.0, {
         overlay: true,
       });
     }

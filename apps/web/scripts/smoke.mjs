@@ -1891,6 +1891,31 @@ console.log('\n[18] genus preview, file and library');
   await page.evaluate(() => window.__apexTest.setCamera({ target: [0, 0, 3], distance: 52 }));
   await page.waitForTimeout(250);
   await page.screenshot({ path: `${OUT}/apex-sample-park-plan.png` });
+  // Plan pick: a tree's canopy cloud and trunk ring are not meshes in plan, but
+  // a click inside them selects the tree over the lawn under it. Bare lawn
+  // stays pickable.
+  await page.keyboard.press('Escape');
+  await page.evaluate(() => window.__apexTest.setCamera({ target: [-14, 0, 4], distance: 20 }));
+  await page.waitForTimeout(250);
+  const planClick = async (x, z) => {
+    const q = await page.evaluate(([x, z]) => window.__apexTest.worldToClient([x, 0, z]), [x, z]);
+    await page.mouse.click(q[0], q[1]);
+    await page.waitForTimeout(250);
+    const hit = await page.evaluate(() => {
+      const s = window.__apexTest.api.getSelected();
+      return s ? { id: s.component_id, at: s.anchors?.[0] ?? null } : null;
+    });
+    await page.keyboard.press('Escape');
+    return hit;
+  };
+  const isTree = (hit) =>
+    hit?.id === 'apex.tree' && Math.abs(hit.at[0] + 14) < 0.05 && Math.abs(hit.at[2] - 3.2) < 0.05;
+  const inside = await planClick(-12.8, 3.7);
+  check('plan: click inside the canopy cloud selects the tree', isTree(inside), JSON.stringify(inside));
+  check('plan: click on the trunk ring selects the tree', isTree(await planClick(-14, 3.2)), '');
+  check('plan: click on the cloud edge selects the tree', isTree(await planClick(-14 + 1.9, 3.2)), '');
+  const lawn = await planClick(-20, 5.5);
+  check('plan: lawn away from a tree is still pickable', lawn?.id === 'apex.site_surface', JSON.stringify(lawn));
   await page.getByTestId('view-3d').click();
   await page.evaluate(() =>
     window.__apexTest.setCamera({ target: [0, 1.4, 4], distance: 68, yaw: 0.85, pitch: 0.62 }),
