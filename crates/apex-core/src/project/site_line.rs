@@ -9,8 +9,8 @@
 use std::hash::{Hash, Hasher};
 
 use apex_geometry::{
-    posts_along, profile_line, profile_segments, repeated_line, LineProfile, RepeatedLine,
-    TerrainSampler, TriangleMesh, JOINT_GAP,
+    posts_along, profile_line, profile_segments, repeated_line, JoinEnd, LineProfile, RepeatedLine,
+    TerrainSampler, TriangleMesh, JOINT_GAP, JOIN_SNAP,
 };
 use glam::Vec3;
 
@@ -37,8 +37,9 @@ impl Project {
 
     /// Site lines on the same level as a terrain element, plus the openings
     /// hosted on a site line. A terrain edit rebuilds the lines and their
-    /// gates; editing the line itself rebuilds only the gates (the line
-    /// mesh is already fresh).
+    /// gates. Editing a line rebuilds its gates and any peer whose end meets
+    /// this one, including a peer the edit just moved away from. The line
+    /// itself is rebuilt by the caller.
     pub(super) fn site_line_dependents(&self, element: &Element) -> Vec<ElementId> {
         let lines: Vec<ElementId> = if self.is_topo_element(element) {
             let level = self
@@ -55,18 +56,70 @@ impl Project {
                 })
                 .collect()
         } else if element.component_id == SITE_LINE {
-            vec![element.id]
+            let mut ids = vec![element.id];
+            ids.extend(self.site_line_corner_peers(element));
+            ids
         } else {
             return Vec::new();
         };
         let mut out = Vec::new();
         for id in lines {
-            if self.is_topo_element(element) {
+            // The line being edited is rebuilt by the caller. Peers that share
+            // a corner (including ones this edit just left) rebuild with it.
+            if self.is_topo_element(element) || id != element.id {
                 out.push(id);
             }
             out.extend(self.hosted_openings(id));
         }
         out
+    }
+
+    /// Other site lines on this level whose end meets an end of `element`.
+    ///
+    /// Uses the element passed in and, when an edit is in flight, the copy
+    /// still stored, so moving a run off a corner refreshes the run it left.
+    fn site_line_corner_peers(&self, element: &Element) -> Vec<ElementId> {
+        let mut ids = self.site_lines_touching(element);
+        if let Some(previous) = self.edited.get(&element.id) {
+            ids.extend(self.site_lines_touching(previous));
+        }
+        if let Some(stored) = self.document.get_element(element.id) {
+            ids.extend(self.site_lines_touching(stored));
+        }
+        ids.sort();
+        ids.dedup();
+        ids.retain(|id| *id != element.id);
+        ids
+    }
+
+    fn site_lines_touching(&self, element: &Element) -> Vec<ElementId> {
+        let anchors = element.placement.anchors();
+        if anchors.len() < 2 {
+            return Vec::new();
+        }
+        let ends = [anchors[0], anchors[anchors.len() - 1]];
+        let level = self.document.effective_level_id(element.id);
+        let snap = f64::from(JOIN_SNAP);
+        self.document
+            .elements()
+            .filter(|other| other.id != element.id && other.component_id == SITE_LINE)
+            .filter(|other| self.document.effective_level_id(other.id) == level)
+            .filter(|other| {
+                let peer = other.placement.anchors();
+                if peer.len() < 2 {
+                    return false;
+                }
+                let peer_ends = [peer[0], peer[peer.len() - 1]];
+                ends.iter().any(|a| {
+                    peer_ends.iter().any(|b| {
+                        let dx = f64::from(a.x - b.x);
+                        let dz = f64::from(a.z - b.z);
+                        dx * dx + dz * dz <= snap * snap
+                    })
+                })
+            })
+            .map(|other| other.id)
+            .collect()
     }
 
     fn hosted_openings(&self, host_id: ElementId) -> Vec<ElementId> {
@@ -164,12 +217,6 @@ impl Project {
         };
         let cover = self.terrain_cover(element);
         let cover_key = cover.as_ref().map(|(key, _)| *key).unwrap_or(0);
-        let key = fingerprint(&anchors, &params, cover_key);
-        if let Some(hit) = self.drape_cache().lines.get(&element.id) {
-            if hit.key == key {
-                return hit.clone();
-            }
-        }
         let sampler = cover
             .as_ref()
             .map(|(_, facets)| TerrainSampler::new(facets));
@@ -177,6 +224,13 @@ impl Project {
         let seating = params.text("seating").unwrap_or("level_from_start");
         let offset = params.number("elevation_offset").unwrap_or(0.0);
         let points = seated(&anchors, seating, offset, &sample);
+        let joins = end_joins(self, element, &points, &params);
+        let key = fingerprint(&anchors, &params, cover_key, joins);
+        if let Some(hit) = self.drape_cache().lines.get(&element.id) {
+            if hit.key == key {
+                return hit.clone();
+            }
+        }
         let each = seating == "each_object";
         let (mesh, polyline, stones) = if anchors.len() < 2 {
             (TriangleMesh::empty(), Vec::new(), None)
@@ -186,12 +240,14 @@ impl Project {
                 Some(pieces) => {
                     let mut mesh = TriangleMesh::empty();
                     let spec = line_profile(&params);
+                    // Stones keep their joint gaps. A neighbour mitre, when the
+                    // run is one piece, is applied on the continuous profile.
                     for piece in pieces {
-                        mesh.append(&profile_line(piece, &spec));
+                        mesh.append(&profile_line(piece, &spec, [None, None]));
                     }
                     mesh
                 }
-                None => profile_line(&points, &line_profile(&params)),
+                None => profile_line(&points, &line_profile(&params), joins),
             };
             (mesh, points, stones)
         } else {
@@ -208,6 +264,8 @@ impl Project {
                     embed: EMBED,
                     on_terrain: each,
                     lift: offset,
+                    join_start: joins[0],
+                    join_end: joins[1],
                 },
             );
             let polyline = if each {
@@ -232,9 +290,25 @@ impl Project {
     }
 }
 
-fn fingerprint(anchors: &[Vec3], params: &ParamMap, cover: u64) -> u64 {
+fn fingerprint(
+    anchors: &[Vec3],
+    params: &ParamMap,
+    cover: u64,
+    joins: [Option<JoinEnd>; 2],
+) -> u64 {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     cover.hash(&mut hasher);
+    for join in joins {
+        match join {
+            None => 0u8.hash(&mut hasher),
+            Some(join) => {
+                1u8.hash(&mut hasher);
+                join.away[0].to_bits().hash(&mut hasher);
+                join.away[1].to_bits().hash(&mut hasher);
+                join.half_width.to_bits().hash(&mut hasher);
+            }
+        }
+    }
     for key in ["seating", "content"] {
         hasher.write(params.text(key).unwrap_or("").as_bytes());
     }
@@ -261,6 +335,126 @@ fn fingerprint(anchors: &[Vec3], params: &ParamMap, cover: u64) -> u64 {
         p.z.to_bits().hash(&mut hasher);
     }
     hasher.finish()
+}
+
+/// Neighbour mitres at the two ends. Segmented profiles (curbs) keep square
+/// stones; a fence run, repeated or one profile piece, mitres when a peer of
+/// the same content meets the end.
+fn end_joins(
+    project: &Project,
+    element: &Element,
+    points: &[[f64; 3]],
+    params: &ParamMap,
+) -> [Option<JoinEnd>; 2] {
+    let content = params.text("content").unwrap_or("repeated");
+    let segmented = content == "profile" && params.number("segment_length").unwrap_or(0.0) >= 0.05;
+    if points.len() < 2 || segmented {
+        return [None, None];
+    }
+    let level = project.document.effective_level_id(element.id);
+    let snap = f64::from(JOIN_SNAP);
+    let mut best: [Option<(f64, ElementId, JoinEnd)>; 2] = [None, None];
+    for other in project.document.elements() {
+        if other.id == element.id || other.component_id != SITE_LINE {
+            continue;
+        }
+        if project.document.effective_level_id(other.id) != level {
+            continue;
+        }
+        let Ok(peer_params) = project
+            .registry
+            .eval_params(&other.component_id, &other.params)
+        else {
+            continue;
+        };
+        let peer_content = peer_params.text("content").unwrap_or("repeated");
+        if peer_content != content {
+            continue;
+        }
+        if peer_content == "profile" && peer_params.number("segment_length").unwrap_or(0.0) >= 0.05
+        {
+            continue;
+        }
+        let peer: Vec<[f64; 3]> = other
+            .placement
+            .anchors()
+            .iter()
+            .map(|p| [f64::from(p.x), f64::from(p.y), f64::from(p.z)])
+            .collect();
+        if peer.len() < 2 {
+            continue;
+        }
+        let peer_half = section_half(&peer_params, peer_content);
+        for peer_at_start in [true, false] {
+            let q = if peer_at_start {
+                peer[0]
+            } else {
+                peer[peer.len() - 1]
+            };
+            let away = if peer_at_start {
+                unit_xz(peer[0], peer[1])
+            } else {
+                unit_xz(peer[peer.len() - 1], peer[peer.len() - 2])
+            };
+            let Some(away) = away else { continue };
+            for (end_i, at) in [points[0], points[points.len() - 1]]
+                .into_iter()
+                .enumerate()
+            {
+                let dx = at[0] - q[0];
+                let dz = at[2] - q[2];
+                if dx * dx + dz * dz > snap * snap {
+                    continue;
+                }
+                let our = if end_i == 0 {
+                    unit_xz(points[0], points[1])
+                } else {
+                    unit_xz(points[points.len() - 1], points[points.len() - 2])
+                };
+                let Some(our) = our else { continue };
+                let score = (our[0] * away[0] + our[1] * away[1]).abs();
+                let replace = match best[end_i] {
+                    None => true,
+                    Some((prev, id, _)) => {
+                        score < prev - 1e-6 || ((score - prev).abs() <= 1e-6 && other.id < id)
+                    }
+                };
+                if replace {
+                    best[end_i] = Some((
+                        score,
+                        other.id,
+                        JoinEnd {
+                            away,
+                            half_width: peer_half,
+                        },
+                    ));
+                }
+            }
+        }
+    }
+    [
+        best[0].map(|(_, _, join)| join),
+        best[1].map(|(_, _, join)| join),
+    ]
+}
+
+fn section_half(params: &ParamMap, content: &str) -> f64 {
+    if content == "profile" {
+        params.number("profile_width").unwrap_or(0.15).max(1e-4) * 0.5
+    } else {
+        params.number("panel_thickness").unwrap_or(0.04).max(0.005) * 0.5
+    }
+}
+
+fn unit_xz(a: [f64; 3], b: [f64; 3]) -> Option<[f64; 2]> {
+    let dx = b[0] - a[0];
+    let dz = b[2] - a[2];
+    let len = dx.hypot(dz);
+    if len < 1e-9 {
+        None
+    } else {
+        Some([dx / len, dz / len])
+    }
 }
 
 fn line_profile(params: &ParamMap) -> LineProfile {
@@ -1051,6 +1245,233 @@ mod tests {
         assert!(
             ms < 50.0,
             "one site-line edit took {ms:.2} ms (debug budget 50 ms)"
+        );
+    }
+
+    fn fence_params(species: &str) -> ParamMap {
+        ParamMap::new()
+            .with("species", ParamValue::Text(species.into()))
+            .with("panel_thickness", ParamValue::Length(0.04))
+            .with("post_size", ParamValue::Length(0.12))
+            .with("post_spacing", ParamValue::Length(2.0))
+    }
+
+    /// Perpendicular distance from `(x, z)` to the line through `origin` along `dir`.
+    fn line_distance(x: f64, z: f64, origin: [f64; 2], dir: [f64; 2]) -> f64 {
+        let rx = x - origin[0];
+        let rz = z - origin[1];
+        (rx * dir[1] - rz * dir[0]).abs()
+    }
+
+    /// Vertices of a mitre: equidistant from both centre lines at `half`, and no
+    /// square post or butt cap sticking further out than the panel.
+    fn assert_corner_mitred(
+        mesh: &TriangleMesh,
+        corner: [f64; 2],
+        dir_a: [f64; 2],
+        dir_b: [f64; 2],
+        half: f64,
+        own_dir: [f64; 2],
+    ) {
+        let mut shared = 0;
+        let mut fat = false;
+        for p in mesh.positions.chunks(3) {
+            let x = f64::from(p[0]);
+            let z = f64::from(p[2]);
+            let dx = x - corner[0];
+            let dz = z - corner[1];
+            if dx * dx + dz * dz > 0.25 * 0.25 {
+                continue;
+            }
+            let da = line_distance(x, z, corner, dir_a);
+            let db = line_distance(x, z, corner, dir_b);
+            if (da - half).abs() < 1.5e-3 && (db - half).abs() < 1.5e-3 {
+                shared += 1;
+            }
+            // A square post is `post_size/2` off its centre line. The mitre
+            // stays on the panel face.
+            if line_distance(x, z, corner, own_dir) > half + 0.01 {
+                fat = true;
+            }
+        }
+        assert!(
+            shared >= 2,
+            "corner mesh has no mitre cut (equidistant vertices {shared})"
+        );
+        assert!(!fat, "a square end cap sticks past the panel face");
+    }
+
+    #[test]
+    fn a_right_angle_fence_corner_is_mitred_on_both_runs() {
+        let mut project = Project::new();
+        let params = fence_params("apex.site_line.fence");
+        let a = project
+            .create_element(SITE_LINE, line([0.0, 0.0], [6.0, 0.0]), params.clone())
+            .unwrap();
+        let b = project
+            .create_element(SITE_LINE, line([0.0, 0.0], [0.0, 5.0]), params)
+            .unwrap();
+        let half = 0.02;
+        let corner = [0.0, 0.0];
+        let dir_a = [1.0, 0.0];
+        let dir_b = [0.0, 1.0];
+        assert_corner_mitred(
+            project.document().get_mesh(a).unwrap(),
+            corner,
+            dir_a,
+            dir_b,
+            half,
+            dir_a,
+        );
+        assert_corner_mitred(
+            project.document().get_mesh(b).unwrap(),
+            corner,
+            dir_a,
+            dir_b,
+            half,
+            dir_b,
+        );
+    }
+
+    #[test]
+    fn a_non_right_fence_corner_is_mitred_and_a_gate_still_cuts() {
+        let mut project = Project::new();
+        let params = fence_params("apex.site_line.fence-terrain");
+        // 60°: the second run leaves along (0.5, √3/2).
+        let a = project
+            .create_element(SITE_LINE, line([0.0, 0.0], [6.0, 0.0]), params.clone())
+            .unwrap();
+        let b = project
+            .create_element(SITE_LINE, line([0.0, 0.0], [3.0, 5.196152]), params)
+            .unwrap();
+        let dir_b = {
+            let len = (3.0f64).hypot(5.196152);
+            [3.0 / len, 5.196152 / len]
+        };
+        assert_corner_mitred(
+            project.document().get_mesh(a).unwrap(),
+            [0.0, 0.0],
+            [1.0, 0.0],
+            dir_b,
+            0.02,
+            [1.0, 0.0],
+        );
+        assert_corner_mitred(
+            project.document().get_mesh(b).unwrap(),
+            [0.0, 0.0],
+            [1.0, 0.0],
+            dir_b,
+            0.02,
+            dir_b,
+        );
+        let gate = project
+            .create_element_with_parent(
+                "apex.gate",
+                Placement::point(Vec3::new(3.0, 0.0, 0.0)),
+                ParamMap::new()
+                    .with("width", ParamValue::Length(1.0))
+                    .with("height", ParamValue::Length(1.2)),
+                Some(a),
+            )
+            .unwrap();
+        assert_eq!(
+            project.document().get_element(gate).unwrap().parent_id,
+            Some(a)
+        );
+        assert!(
+            top_at(project.document().get_mesh(a).unwrap(), 3.0, 0.0).is_none(),
+            "the gate still opens the fence"
+        );
+        assert_corner_mitred(
+            project.document().get_mesh(a).unwrap(),
+            [0.0, 0.0],
+            [1.0, 0.0],
+            dir_b,
+            0.02,
+            [1.0, 0.0],
+        );
+    }
+
+    #[test]
+    fn moving_a_fence_off_a_corner_drops_the_mitre() {
+        let mut project = Project::new();
+        let params = fence_params("apex.site_line.fence");
+        let a = project
+            .create_element(SITE_LINE, line([0.0, 0.0], [6.0, 0.0]), params.clone())
+            .unwrap();
+        let b = project
+            .create_element(SITE_LINE, line([0.0, 0.0], [0.0, 4.0]), params)
+            .unwrap();
+        assert_corner_mitred(
+            project.document().get_mesh(a).unwrap(),
+            [0.0, 0.0],
+            [1.0, 0.0],
+            [0.0, 1.0],
+            0.02,
+            [1.0, 0.0],
+        );
+        project
+            .update_element(b, None, Some(line([2.0, 3.0], [2.0, 7.0])), true)
+            .unwrap();
+        let mesh = project.document().get_mesh(a).unwrap();
+        let mut shared = 0;
+        for p in mesh.positions.chunks(3) {
+            let x = f64::from(p[0]);
+            let z = f64::from(p[2]);
+            if x * x + z * z > 0.2 * 0.2 {
+                continue;
+            }
+            let da = z.abs();
+            let db = x.abs();
+            if (da - 0.02).abs() < 1.5e-3 && (db - 0.02).abs() < 1.5e-3 {
+                shared += 1;
+            }
+        }
+        assert_eq!(
+            shared, 0,
+            "the corner mitre stayed after the peer moved away"
+        );
+        // The free end is a post again: a vertex out at the post corner.
+        let post = mesh.positions.chunks(3).any(|p| {
+            let x = f64::from(p[0]);
+            let z = f64::from(p[2]);
+            (x + 0.06).abs() < 0.01 && (z + 0.06).abs() < 0.01
+        });
+        assert!(post, "the free end should carry its square post");
+    }
+
+    #[test]
+    fn a_terrain_fence_corner_mitres_in_plan() {
+        let mut project = Project::new();
+        sloped(&mut project);
+        let params = fence_params("apex.site_line.fence-terrain");
+        let a = project
+            .create_element(SITE_LINE, line([0.0, 0.0], [6.0, 0.0]), params.clone())
+            .unwrap();
+        let b = project
+            .create_element(SITE_LINE, line([0.0, 0.0], [0.0, 6.0]), params)
+            .unwrap();
+        assert_corner_mitred(
+            project.document().get_mesh(a).unwrap(),
+            [0.0, 0.0],
+            [1.0, 0.0],
+            [0.0, 1.0],
+            0.02,
+            [1.0, 0.0],
+        );
+        assert_corner_mitred(
+            project.document().get_mesh(b).unwrap(),
+            [0.0, 0.0],
+            [1.0, 0.0],
+            [0.0, 1.0],
+            0.02,
+            [0.0, 1.0],
+        );
+        // The corner sits on the low edge of the grade, not up the slope.
+        let low = lowest_near(project.document().get_mesh(b).unwrap(), 0.0, 0.0, 0.08).unwrap();
+        assert!(
+            f64::from(low) < 0.15,
+            "mitred corner bottom follows the ground at the corner, got {low}"
         );
     }
 
