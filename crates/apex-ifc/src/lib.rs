@@ -6,6 +6,22 @@
 //! explicit [`IfcMapping`]), so plugins extend export without per-type branches
 //! in the shell.
 //!
+//! A genus with [`apex_core::LightEmission`] exported as `IfcLightFixture`
+//! also carries the luminous point and aim:
+//!
+//! * `IfcLightSourceSpot` in a shape representation whose identifier is
+//!   `Lighting` and whose type is `LightSource`. `Position` is the source
+//!   point, `Orientation` is the unit aim, `SpreadAngle` / `BeamWidthAngle`
+//!   are radians (the file's plane-angle unit).
+//! * Property set `Apex_LightSource` repeats that point and aim as
+//!   `SourceX/Y/Z` (metres) and `AimX/Y/Z`, plus the two angles, for a tool
+//!   that does not read light-source geometry.
+//!
+//! The product placement is the identity. Coordinates are the same IFC frame
+//! as the tessellated body: Apex Y-up `(x, y, z)` becomes IFC Z-up
+//! `(x, -z, y)`. Down is `(0, 0, -1)`. A pole's source is the underside of
+//! the head and aims down; a bollard and a ground light aim up from the cap.
+//!
 //! Hosted `IfcOpeningElement` children emit `IfcRelVoidsElement` against their
 //! parent when both products export. Doors/windows stay `IfcDoor`/`IfcWindow`
 //! with the host mesh already CSG-cut (no separate opening + `IfcRelFillsElement`
@@ -28,8 +44,8 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 use apex_core::{
-    ComponentDefinition, Element, ElementId, Level, Project, Space, TriangleMesh,
-    IFC_MESH_COMPONENT,
+    ComponentDefinition, Element, ElementId, EvaluatedLight, GenusFrame, Level, Placement, Project,
+    Space, TriangleMesh, IFC_MESH_COMPONENT,
 };
 use apex_geometry::Curve;
 use glam::Vec3;
@@ -250,6 +266,12 @@ fn write_file(out: &mut String, project: &Project, mapping: &IfcMapping) {
         "#{body_ctx}=IFCGEOMETRICREPRESENTATIONSUBCONTEXT('Body','Model',*,*,*,*,#{geo_ctx},$,.MODEL_VIEW.,$);"
     )
     .ok();
+    let lighting_ctx = ids.next();
+    writeln!(
+        out,
+        "#{lighting_ctx}=IFCGEOMETRICREPRESENTATIONSUBCONTEXT('Lighting','Model',*,*,*,*,#{geo_ctx},$,.MODEL_VIEW.,$);"
+    )
+    .ok();
 
     let mut contained: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
     let mut product_by_element: BTreeMap<ElementId, usize> = BTreeMap::new();
@@ -264,7 +286,20 @@ fn write_file(out: &mut String, project: &Project, mapping: &IfcMapping) {
         }
         let def = project.registry().get(&element.component_id);
         let entity = resolve_ifc_entity(element, def, mapping);
-        let product = write_product(out, &mut ids, owner_hist, body_ctx, element, mesh, &entity);
+        let pose = light_pose(project, element, def, &entity);
+        let product = write_product(
+            out,
+            &mut ids,
+            ExportIds {
+                owner_hist,
+                body_ctx,
+                lighting_ctx,
+            },
+            element,
+            mesh,
+            &entity,
+            pose.as_ref(),
+        );
         product_by_element.insert(element.id, product);
         if entity == "IfcOpeningElement" {
             if let Some(parent) = element.parent_id {
@@ -447,15 +482,86 @@ fn space_ring_points(space: &Space) -> Option<Vec<Vec3>> {
     Some(ring)
 }
 
+/// Source point and unit aim in the IFC frame (Z up), plus cone angles in radians.
+struct LightPose {
+    position: [f64; 3],
+    direction: [f64; 3],
+    spread: f64,
+    beam: f64,
+    radius: f64,
+}
+
+fn light_pose(
+    project: &Project,
+    element: &Element,
+    def: Option<&ComponentDefinition>,
+    entity: &str,
+) -> Option<LightPose> {
+    if entity != "IfcLightFixture" {
+        return None;
+    }
+    let emission = def.and_then(|d| d.light.as_ref())?;
+    let params = project
+        .registry()
+        .eval_params(&element.component_id, &element.params)
+        .ok()?;
+    let evaluated = emission.evaluate(&params).ok()?;
+    Some(pose_in_ifc(element, evaluated))
+}
+
+fn pose_in_ifc(element: &Element, evaluated: EvaluatedLight) -> LightPose {
+    let frame = match &element.placement {
+        Placement::Point { origin, rotation } => GenusFrame::from_yaw(*origin, *rotation),
+        Placement::Curve { curve } => {
+            let a = curve.start();
+            let b = curve.end();
+            let u = Vec3::new(b.x - a.x, 0.0, b.z - a.z);
+            GenusFrame::along(a, u.try_normalize().unwrap_or(Vec3::X))
+        }
+        Placement::Free { frame } => GenusFrame::from_yaw(frame.origin, 0.0),
+    };
+    let origin = frame.point([0.0; 3]);
+    let world = frame.point(evaluated.position);
+    let dir = (frame.point(evaluated.direction) - origin).normalize_or_zero();
+    // Apex Y-up (x, y, z) → IFC Z-up (x, -z, y). Same map as the mesh.
+    let to_ifc = |p: Vec3| [clean(p.x as f64), clean(-p.z as f64), clean(p.y as f64)];
+    LightPose {
+        position: to_ifc(world),
+        direction: to_ifc(dir),
+        spread: evaluated.spread_angle,
+        beam: evaluated.beam_angle,
+        radius: evaluated.radius,
+    }
+}
+
+fn clean(v: f64) -> f64 {
+    if v.abs() < 1e-9 {
+        0.0
+    } else {
+        v
+    }
+}
+
+struct ExportIds {
+    owner_hist: usize,
+    body_ctx: usize,
+    lighting_ctx: usize,
+}
+
 fn write_product(
     out: &mut String,
     ids: &mut IdGen,
-    owner_hist: usize,
-    body_ctx: usize,
+    ctx: ExportIds,
     element: &Element,
     mesh: &TriangleMesh,
     entity: &str,
+    pose: Option<&LightPose>,
 ) -> usize {
+    let ExportIds {
+        owner_hist,
+        body_ctx,
+        lighting_ctx,
+    } = ctx;
     let product = ids.next();
     let place = ids.next();
     let axis = ids.next();
@@ -506,17 +612,141 @@ fn write_product(
         "#{rep_map}=IFCSHAPEREPRESENTATION(#{body_ctx},'Body','Tessellation',(#{face_set}));"
     )
     .ok();
-    writeln!(out, "#{shape}=IFCPRODUCTDEFINITIONSHAPE($,$,(#{rep_map}));").ok();
+
+    let light_rep = pose.map(|pose| write_light_source(out, ids, lighting_ctx, pose));
+    match light_rep {
+        Some(rep) => {
+            writeln!(
+                out,
+                "#{shape}=IFCPRODUCTDEFINITIONSHAPE($,$,(#{rep_map},#{rep}));"
+            )
+            .ok();
+        }
+        None => {
+            writeln!(out, "#{shape}=IFCPRODUCTDEFINITIONSHAPE($,$,(#{rep_map}));").ok();
+        }
+    }
 
     let name = escape(&element.name);
-    let tag = entity_tag(entity);
+    if entity == "IfcLightFixture" {
+        let predefined = if pose.is_some() {
+            ".DIRECTIONSOURCE."
+        } else {
+            ".NOTDEFINED."
+        };
+        writeln!(
+            out,
+            "#{product}=IFCLIGHTFIXTURE('{guid}',#{owner_hist},'{name}',$,$,#{place},#{shape},$,{predefined});",
+            guid = new_guid(),
+        )
+        .ok();
+        if let Some(pose) = pose {
+            write_light_properties(out, ids, owner_hist, product, pose);
+        }
+    } else {
+        let tag = entity_tag(entity);
+        writeln!(
+            out,
+            "#{product}={tag}('{guid}',#{owner_hist},'{name}',$,$,#{place},#{shape},$);",
+            guid = new_guid(),
+        )
+        .ok();
+    }
+    product
+}
+
+/// `IfcLightSourceSpot` in a `Lighting` / `LightSource` representation.
+fn write_light_source(
+    out: &mut String,
+    ids: &mut IdGen,
+    lighting_ctx: usize,
+    pose: &LightPose,
+) -> usize {
+    let colour = ids.next();
+    let pos = ids.next();
+    let orient = ids.next();
+    let spot = ids.next();
+    let rep = ids.next();
+    writeln!(out, "#{colour}=IFCCOLOURRGB($,1.,0.93,0.72);").ok();
     writeln!(
         out,
-        "#{product}={tag}('{guid}',#{owner_hist},'{name}',$,$,#{place},#{shape},$);",
+        "#{pos}=IFCCARTESIANPOINT(({x:.6},{y:.6},{z:.6}));",
+        x = pose.position[0],
+        y = pose.position[1],
+        z = pose.position[2],
+    )
+    .ok();
+    writeln!(
+        out,
+        "#{orient}=IFCDIRECTION(({x:.6},{y:.6},{z:.6}));",
+        x = pose.direction[0],
+        y = pose.direction[1],
+        z = pose.direction[2],
+    )
+    .ok();
+    writeln!(
+        out,
+        "#{spot}=IFCLIGHTSOURCESPOT('Source',#{colour},0.,1.,#{pos},{radius:.6},1.,0.,0.,#{orient},0.,{spread:.6},{beam:.6});",
+        radius = pose.radius,
+        spread = pose.spread,
+        beam = pose.beam,
+    )
+    .ok();
+    writeln!(
+        out,
+        "#{rep}=IFCSHAPEREPRESENTATION(#{lighting_ctx},'Lighting','LightSource',(#{spot}));"
+    )
+    .ok();
+    rep
+}
+
+/// The same point and aim as plain properties, for a reader that skips light geometry.
+fn write_light_properties(
+    out: &mut String,
+    ids: &mut IdGen,
+    owner_hist: usize,
+    product: usize,
+    pose: &LightPose,
+) {
+    let rows = [
+        ("SourceX", "IFCLENGTHMEASURE", pose.position[0]),
+        ("SourceY", "IFCLENGTHMEASURE", pose.position[1]),
+        ("SourceZ", "IFCLENGTHMEASURE", pose.position[2]),
+        ("AimX", "IFCREAL", pose.direction[0]),
+        ("AimY", "IFCREAL", pose.direction[1]),
+        ("AimZ", "IFCREAL", pose.direction[2]),
+        ("SpreadAngle", "IFCPLANEANGLEMEASURE", pose.spread),
+        ("BeamWidthAngle", "IFCPLANEANGLEMEASURE", pose.beam),
+    ];
+    let mut props = Vec::with_capacity(rows.len());
+    for (name, kind, value) in rows {
+        let id = ids.next();
+        writeln!(
+            out,
+            "#{id}=IFCPROPERTYSINGLEVALUE('{name}',$,{kind}({value:.6}),$);"
+        )
+        .ok();
+        props.push(id);
+    }
+    let pset = ids.next();
+    let list = props
+        .iter()
+        .map(|id| format!("#{id}"))
+        .collect::<Vec<_>>()
+        .join(",");
+    writeln!(
+        out,
+        "#{pset}=IFCPROPERTYSET('{guid}',#{owner_hist},'Apex_LightSource','IFC Z-up metres, same frame as the tessellated body. Source* is the luminous point, Aim* the unit direction. Angles are radians. IfcLightSourceSpot in the Lighting representation repeats them.',({list}));",
         guid = new_guid(),
     )
     .ok();
-    product
+    let rel = ids.next();
+    writeln!(
+        out,
+        "#{rel}=IFCRELDEFINESBYPROPERTIES('{guid}',#{owner_hist},$,$,(#{product}),#{pset});",
+        guid = new_guid(),
+    )
+    .ok();
 }
 
 fn entity_tag(entity: &str) -> String {
@@ -533,6 +763,7 @@ fn entity_tag(entity: &str) -> String {
         "IfcSpace" => "IFCSPACE",
         "IfcFlowSegment" => "IFCFLOWSEGMENT",
         "IfcCableCarrierSegment" => "IFCCABLECARRIERSEGMENT",
+        "IfcLightFixture" => "IFCLIGHTFIXTURE",
         _ => "IFCBUILDINGELEMENTPROXY",
     }
     .into()
@@ -713,5 +944,83 @@ mod tests {
             text.contains("IFCRELVOIDSELEMENT"),
             "missing IFCRELVOIDSELEMENT"
         );
+    }
+
+    #[test]
+    fn park_lights_export_as_fixtures_with_source_and_aim() {
+        use apex_core::ParamValue;
+
+        let mut project = Project::new();
+        project
+            .create_element("apex.light", Placement::point(Vec3::ZERO), ParamMap::new())
+            .expect("pole");
+        project
+            .create_element(
+                "apex.light",
+                Placement::point(Vec3::new(3.0, 0.0, 0.0)),
+                ParamMap::new().with("species", ParamValue::Text("apex.light.bollard".into())),
+            )
+            .expect("bollard");
+        project
+            .create_element(
+                "apex.light",
+                Placement::point(Vec3::new(0.0, 0.0, -2.0)),
+                ParamMap::new().with("species", ParamValue::Text("apex.light.ground".into())),
+            )
+            .expect("ground");
+        project
+            .create_element(
+                "apex.light",
+                Placement::Point {
+                    origin: Vec3::new(10.0, 0.0, 4.0),
+                    rotation: std::f32::consts::FRAC_PI_2,
+                },
+                ParamMap::new(),
+            )
+            .expect("yawed pole");
+
+        let text = export_ifc4(&project, &IfcMapping::new());
+        assert_eq!(text.matches("IFCLIGHTFIXTURE").count(), 4);
+        assert_eq!(text.matches("IFCLIGHTSOURCESPOT").count(), 4);
+        assert_eq!(text.matches("Apex_LightSource").count(), 4);
+        assert!(
+            !text.contains("IFCBUILDINGELEMENTPROXY"),
+            "a light must not fall back to a proxy"
+        );
+        assert!(text.contains("'Lighting','LightSource'"));
+        // Pole at the origin: lens underside, aimed down.
+        assert!(text.contains("IFCCARTESIANPOINT((0.620000,0.000000,4.300000))"));
+        assert!(text.contains("IFCDIRECTION((0.000000,0.000000,-1.000000))"));
+        assert!(text.contains("IFCPROPERTYSINGLEVALUE('AimZ',$,IFCREAL(-1.000000),$)"));
+        // Bollard at x=3 and ground light: aimed up from the cap.
+        assert!(text.contains("IFCCARTESIANPOINT((3.000000,0.000000,0.820000))"));
+        assert!(text.contains("IFCCARTESIANPOINT((0.000000,2.000000,0.080000))"));
+        assert!(text.contains("IFCDIRECTION((0.000000,0.000000,1.000000))"));
+        // Yawed pole: local +x swings toward -Z, which is +Y in IFC.
+        assert!(text.contains("IFCCARTESIANPOINT((10.000000,-3.380000,4.300000))"));
+
+        // A ground disc used to reach ~1.55 m from the shaft. The body stays
+        // on the pole, the arm and the head.
+        let mut pole_only = Project::new();
+        pole_only
+            .create_element("apex.light", Placement::point(Vec3::ZERO), ParamMap::new())
+            .expect("pole");
+        let pole_text = export_ifc4(&pole_only, &IfcMapping::new());
+        let mesh = pole_text
+            .split("IFCCARTESIANPOINTLIST3D((")
+            .nth(1)
+            .expect("mesh")
+            .split("))")
+            .next()
+            .expect("mesh end");
+        for point in mesh.split("),(") {
+            let nums: Vec<f64> = point
+                .trim_matches(|c: char| c == '(' || c == ')')
+                .split(',')
+                .map(|s| s.trim().parse().expect("coord"))
+                .collect();
+            let span = (nums[0] * nums[0] + nums[1] * nums[1]).sqrt();
+            assert!(span < 1.05, "pool-sized point in the pole mesh {nums:?}");
+        }
     }
 }

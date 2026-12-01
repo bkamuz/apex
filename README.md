@@ -307,9 +307,16 @@ View-owned annotations (dimensions, notes) register through `registerAnnotationK
 See `examples/custom-annotation.ts`.
 
 **IFC:** Export **IFC** writes IFC4 with tessellated meshes; type → entity mapping
-comes from each definition's `ifc_entity`. **Open** accepts `.ifc` (plugin importer):
-storeys → levels; triangulated / faceted / extruded products → `apex.ifc.mesh`
-instances. Still mesh-only — no parametric round-trip.
+comes from each definition's `ifc_entity`. A light (`apex.light`) is
+`IfcLightFixture`. Its source point and aim are an `IfcLightSourceSpot` in the
+`Lighting` / `LightSource` representation (`Position`, `Orientation`, angles in
+radians) and, again, property set `Apex_LightSource` (`SourceX/Y/Z`, `AimX/Y/Z`).
+The product placement is the identity, in the same Z-up frame as the mesh:
+Apex `(x, y, z)` is IFC `(x, -z, y)`, so down is `(0, 0, -1)`. A pole aims down
+from the underside of the head; a bollard and a ground light aim up from the cap.
+**Open** accepts `.ifc` (plugin importer): storeys → levels; triangulated /
+faceted / extruded products → `apex.ifc.mesh` instances. Still mesh-only — no
+parametric round-trip.
 
 ## Roadmap (not in this MVP)
 

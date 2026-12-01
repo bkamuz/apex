@@ -7,9 +7,11 @@ import type { Plugin } from './types';
  *
  * Export coverage (MVP): levels → IfcBuildingStorey; mesh components → typed
  * products (walls/slabs/…); plan spaces → IfcSpace extrusions; slab openings →
- * IfcOpeningElement + IfcRelVoidsElement. Gaps: doors/windows are IfcDoor/
- * IfcWindow with host CSG already applied (no separate opening + RelFills);
- * no property sets, materials, or grids/refs.
+ * IfcOpeningElement + IfcRelVoidsElement. A luminaire with a light emission
+ * is IfcLightFixture plus IfcLightSourceSpot (representation Lighting /
+ * LightSource) and property set Apex_LightSource (SourceX/Y/Z, AimX/Y/Z).
+ * Gaps: doors/windows are IfcDoor/IfcWindow with host CSG already applied
+ * (no separate opening + RelFills); no materials or grids/refs.
  */
 export const exportIfcPlugin: Plugin = {
   id: 'apex.export.ifc',

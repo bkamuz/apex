@@ -608,6 +608,66 @@ pub struct HostCutSpec {
     pub host_categories: Vec<String>,
 }
 
+/// Where a luminaire's source sits and which way it shines, in the genus
+/// local frame (metres, Y up). Formulas read instance params.
+///
+/// This is data for exporters. The viewport does not cast light from it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LightEmission {
+    /// Luminous point.
+    pub position: [Expr; 3],
+    /// Aim. Exporters normalise it.
+    pub direction: [Expr; 3],
+    /// Outer cone, radians.
+    pub spread_angle: Expr,
+    /// Inner cone of full intensity, radians.
+    pub beam_angle: Expr,
+    /// Distance at which the positional source is defined, metres.
+    pub radius: Expr,
+}
+
+/// Source point, unit aim, cone angles (radians) and falloff radius (metres).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct EvaluatedLight {
+    pub position: [f64; 3],
+    pub direction: [f64; 3],
+    pub spread_angle: f64,
+    pub beam_angle: f64,
+    pub radius: f64,
+}
+
+impl LightEmission {
+    pub fn evaluate(&self, params: &ParamMap) -> Result<EvaluatedLight, ExprError> {
+        let n = |e: &Expr| e.eval(params);
+        let position = [
+            n(&self.position[0])?,
+            n(&self.position[1])?,
+            n(&self.position[2])?,
+        ];
+        let raw = [
+            n(&self.direction[0])?,
+            n(&self.direction[1])?,
+            n(&self.direction[2])?,
+        ];
+        let len = (raw[0] * raw[0] + raw[1] * raw[1] + raw[2] * raw[2]).sqrt();
+        let direction = if len > 1e-9 {
+            [raw[0] / len, raw[1] / len, raw[2] / len]
+        } else {
+            [0.0, -1.0, 0.0]
+        };
+        let spread_angle = n(&self.spread_angle)?.abs().max(1e-3);
+        let beam_angle = n(&self.beam_angle)?.abs().clamp(1e-3, spread_angle);
+        let radius = n(&self.radius)?.abs().max(1e-3);
+        Ok(EvaluatedLight {
+            position,
+            direction,
+            spread_angle,
+            beam_angle,
+            radius,
+        })
+    }
+}
+
 /// The complete description of an object type.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ComponentDefinition {
@@ -671,6 +731,10 @@ pub struct ComponentDefinition {
     /// nested genera, inheritance). See [`crate::GenusDef`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub genus: Option<crate::genus_body::GenusDef>,
+    /// Luminous point and aim, when this genus is a light fixture.
+    /// Exporters write it as `IfcLightSourceSpot`. Absent for every other genus.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub light: Option<LightEmission>,
 }
 
 impl ComponentDefinition {
@@ -1420,6 +1484,7 @@ mod tests {
             ifc_entity: None,
             joinable: false,
             viewport_edit: false,
+            light: None,
             params: vec![ParamSpec::length("height", "Height", 3.0)],
             recipe: GeometryRecipe::Sweep {
                 profile: ProfileSpec::Rectangle {
@@ -1460,6 +1525,7 @@ mod tests {
             ifc_entity: None,
             joinable: false,
             viewport_edit: false,
+            light: None,
             params: vec![
                 ParamSpec::length("height", "Height", 3.0),
                 ParamSpec::length("height", "Height again", 4.0),
@@ -1508,6 +1574,7 @@ mod tests {
             ifc_entity: None,
             joinable: false,
             viewport_edit: false,
+            light: None,
             params: vec![ParamSpec::length("height", "Height", 0.75)],
             recipe: GeometryRecipe::Extrude {
                 profile: ProfileSpec::Circle {
@@ -1588,6 +1655,7 @@ mod tests {
             ifc_entity: None,
             joinable: false,
             viewport_edit: false,
+            light: None,
             params: vec![ParamSpec {
                 id: "style".into(),
                 label: "Style".into(),

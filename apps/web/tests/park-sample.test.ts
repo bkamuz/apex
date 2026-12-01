@@ -85,7 +85,7 @@ test('the park sample is a composed scene with nothing selected', () => {
     if (tag > 5.5 && tag < 6.5) pool += 1;
   }
   assert.ok(emissive > 0, 'lamp heads are tagged emissive');
-  assert.ok(pool > 0, 'lights carry a glow pool');
+  assert.equal(pool, 0, 'lights draw no ground disc');
 
   const bench = listed.find((el) => el.component_id === 'apex.bench');
   assert.ok(bench);

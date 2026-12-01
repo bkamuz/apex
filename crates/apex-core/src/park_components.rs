@@ -4,21 +4,34 @@
 //! a sample varies per instance — bench length, tree height, pole height —
 //! stay off the species, because species values overwrite the instance.
 //!
-//! Materials `apex.wood`, `apex.foliage`, `apex.emissive` and `apex.glow`
-//! scale normals (see [`crate::genus::render_normal_tag`]). The viewport
-//! reads that tag; there is no lighting engine.
+//! Materials `apex.wood`, `apex.foliage`, `apex.emissive` and `apex.shell`
+//! scale normals (see [`crate::genus::render_normal_tag`]). `apex.shell` keeps
+//! the element's own colour and stays out of the kernel union, so a trunk
+//! made of several pieces does not become a boolean. The viewport reads the
+//! tag; there is no lighting engine and no ground disc under a lamp.
+
+use std::f64::consts::TAU;
 
 use crate::component::{
-    ComponentDefinition, ComponentSource, FrameSource, GeometryRecipe, PlacementOptions,
-    ProfileSpec,
+    ComponentDefinition, ComponentSource, FrameSource, GeometryRecipe, LightEmission,
+    PlacementOptions, ProfileSpec,
 };
 use crate::descriptor::Descriptor;
 use crate::expr::Expr;
 use crate::genus::{Species, SPECIES_PARAM};
-use crate::genus_body::{BodyItem, BodyKind, GenusDef, Shape};
+use crate::genus_body::{Axis, BodyItem, BodyKind, GenusDef, PlanRep, RefGeom, RefKind, Shape, F};
+use crate::genus_sketch::SketchItem;
 use crate::param::{ParamMap, ParamSpec, ParamValue};
 use crate::placement::PlacementKind;
 use serde_json::json;
+
+fn f(src: &str) -> F {
+    F::parse(src).unwrap_or_else(|e| panic!("formula '{src}': {e}"))
+}
+
+fn ex(src: &str) -> Expr {
+    f(src).0
+}
 
 fn solid(id: &str, shape: Shape, material: Option<&str>, visible: Option<&str>) -> BodyItem {
     let mut item = BodyItem::new(
@@ -57,11 +70,11 @@ fn revolve(profile: &[&str], segments: u32) -> Shape {
     }
 }
 
-fn point_genus(body: Vec<BodyItem>) -> GenusDef {
+fn genus(refs: Vec<RefGeom>, body: Vec<BodyItem>) -> GenusDef {
     GenusDef {
         extends: None,
         placement: None,
-        refs: vec![],
+        refs,
         body,
         dims: vec![],
         remove: vec![],
@@ -88,133 +101,285 @@ fn species(genus: &str, id: &str, name: &str, values: ParamMap) -> Species {
     }
 }
 
+fn line_ref(id: &str, from: [&str; 3], to: [&str; 3]) -> RefGeom {
+    RefGeom {
+        id: id.into(),
+        kind: RefKind::Line {
+            from: [from[0].into(), from[1].into(), from[2].into()],
+            to: [to[0].into(), to[1].into(), to[2].into()],
+        },
+    }
+}
+
+fn tri_sketch(a: [&str; 2], b: [&str; 2], c: [&str; 2]) -> Vec<SketchItem> {
+    vec![
+        SketchItem::Line {
+            a: [a[0].into(), a[1].into()],
+            b: [b[0].into(), b[1].into()],
+        },
+        SketchItem::Line {
+            a: [b[0].into(), b[1].into()],
+            b: [c[0].into(), c[1].into()],
+        },
+        SketchItem::Line {
+            a: [c[0].into(), c[1].into()],
+            b: [a[0].into(), a[1].into()],
+        },
+    ]
+}
+
+fn revolve_about(
+    id: &str,
+    axis: &str,
+    normal: Axis,
+    sketch: Vec<SketchItem>,
+    segments: u32,
+    material: &str,
+    visible: Option<&str>,
+) -> BodyItem {
+    solid(
+        id,
+        Shape::Revolve {
+            profile: vec![],
+            on: None,
+            segments,
+            sketch: Some(sketch),
+            normal: Some(normal),
+            axis: Some(axis.into()),
+            angle: None,
+        },
+        Some(material),
+        visible,
+    )
+}
+
+/// Regular polygon in the sweep profile plane, centred on the path.
+fn disk(radius: &str, n: usize) -> Vec<Vec<[F; 2]>> {
+    let ring = (0..n)
+        .map(|i| {
+            let a = i as f64 * TAU / n as f64;
+            [
+                f(&format!("({radius}) * {:.6}", a.cos())),
+                f(&format!("({radius}) * {:.6}", a.sin())),
+            ]
+        })
+        .collect();
+    vec![ring]
+}
+
+fn tube(id: &str, radius: &str, path: &[[&str; 3]], visible: Option<&str>) -> BodyItem {
+    solid(
+        id,
+        Shape::Sweep {
+            profile: disk(radius, 6),
+            sketch: None,
+            normal: None,
+            along: None,
+            path: path
+                .iter()
+                .map(|p| [p[0].into(), p[1].into(), p[2].into()])
+                .collect(),
+        },
+        Some("apex.shell"),
+        visible,
+    )
+}
+
+fn canopy_plan() -> PlanRep {
+    let n = 12;
+    let lines = (0..n)
+        .map(|i| {
+            let a0 = i as f64 * TAU / n as f64;
+            let a1 = (i + 1) as f64 * TAU / n as f64;
+            [
+                f(&format!("canopy / 2 * {:.6}", a0.cos())),
+                f(&format!("canopy / 2 * {:.6}", a0.sin())),
+                f(&format!("canopy / 2 * {:.6}", a1.cos())),
+                f(&format!("canopy / 2 * {:.6}", a1.sin())),
+            ]
+        })
+        .collect();
+    PlanRep::Symbol { lines }
+}
+
 const SEAT: &str = "table + bin < 0.5";
 const BACK: &str = "back > 0.5 and table + bin < 0.5";
+const BROAD: &str = "conifer < 0.5";
+const CONIFER: &str = "conifer > 0.5";
 
-/// Modern park bench: steel frame, wood slats. Species drop the back, or
-/// swap the body for a table or a litter bin.
+/// Park bench: steel end frames to the ground, a full run of seat slats.
+/// Species drop the back, or swap the body for a table or a litter bin.
 pub(crate) fn bench() -> ComponentDefinition {
-    let seat = |id: &str, z0: &str, z1: &str| {
-        solid(
-            id,
+    let mut body = Vec::new();
+    for (side, x0, x1) in [
+        ("l", "-length / 2 + 0.04", "-length / 2 + 0.095"),
+        ("r", "length / 2 - 0.095", "length / 2 - 0.04"),
+    ] {
+        body.push(solid(
+            &format!("front-{side}"),
             cuboid(
-                ["-length / 2 + 0.08", "height - 0.04", z0],
-                ["length / 2 - 0.08", "height", z1],
+                [x0, "0", "depth / 2 - 0.11"],
+                [x1, "height - 0.02", "depth / 2 - 0.045"],
+            ),
+            Some("apex.shell"),
+            Some(SEAT),
+        ));
+        // Rear post rises to the back when there is one, and stops at the
+        // seat when there is not. Either way it stands on the ground.
+        body.push(solid(
+            &format!("rear-{side}"),
+            cuboid(
+                [
+                    x0,
+                    "0",
+                    "if(back > 0.5, -depth / 2 - 0.03, -depth / 2 + 0.045)",
+                ],
+                [
+                    x1,
+                    "if(back > 0.5, height + 0.46, height - 0.02)",
+                    "if(back > 0.5, -depth / 2 + 0.04, -depth / 2 + 0.11)",
+                ],
+            ),
+            Some("apex.shell"),
+            Some(SEAT),
+        ));
+        body.push(solid(
+            &format!("bearer-{side}"),
+            cuboid(
+                [x0, "height - 0.10", "-depth / 2 + 0.02"],
+                [x1, "height - 0.032", "depth / 2 - 0.05"],
+            ),
+            Some("apex.shell"),
+            Some(SEAT),
+        ));
+    }
+    body.push(solid(
+        "stretcher",
+        cuboid(
+            ["-length / 2 + 0.095", "0.05", "-0.02"],
+            ["length / 2 - 0.095", "0.09", "0.02"],
+        ),
+        Some("apex.shell"),
+        Some(SEAT),
+    ));
+    // Five slats across the depth, one gap each. The old four-slat seat
+    // left the middle plank out.
+    let slat_w = "(depth - 0.088) / 5";
+    let pitch = "(depth - 0.088) / 5 + 0.012";
+    for i in 0..5 {
+        let z0 = format!("-depth / 2 + 0.02 + {i} * {pitch}");
+        let z1 = format!("-depth / 2 + 0.02 + {i} * {pitch} + {slat_w}");
+        body.push(solid(
+            &format!("slat-{i}"),
+            cuboid(
+                ["-length / 2 + 0.03", "height - 0.032", &z0],
+                ["length / 2 - 0.03", "height", &z1],
             ),
             Some("apex.wood"),
             Some(SEAT),
-        )
-    };
-    let back = |id: &str, y0: &str, y1: &str| {
-        solid(
-            id,
+        ));
+    }
+    for (i, (y0, y1)) in [
+        ("height + 0.05", "height + 0.12"),
+        ("height + 0.17", "height + 0.24"),
+        ("height + 0.29", "height + 0.42"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        body.push(solid(
+            &format!("back-{i}"),
             cuboid(
-                ["-length / 2 + 0.1", y0, "-depth / 2 - 0.015"],
-                ["length / 2 - 0.1", y1, "-depth / 2 + 0.02"],
+                ["-length / 2 + 0.06", y0, "-depth / 2 - 0.02"],
+                ["length / 2 - 0.06", y1, "-depth / 2 + 0.028"],
             ),
             Some("apex.wood"),
             Some(BACK),
-        )
-    };
+        ));
+    }
+    body.push(solid(
+        "table-top",
+        cuboid(
+            ["-length / 2", "height - 0.04", "-depth / 2"],
+            ["length / 2", "height", "depth / 2"],
+        ),
+        Some("apex.wood"),
+        Some("table > 0.5"),
+    ));
+    for (name, x0, x1, z0, z1) in [
+        (
+            "table-leg-a",
+            "-length / 2 + 0.08",
+            "-length / 2 + 0.15",
+            "-depth / 2 + 0.08",
+            "-depth / 2 + 0.15",
+        ),
+        (
+            "table-leg-b",
+            "length / 2 - 0.15",
+            "length / 2 - 0.08",
+            "-depth / 2 + 0.08",
+            "-depth / 2 + 0.15",
+        ),
+        (
+            "table-leg-c",
+            "-length / 2 + 0.08",
+            "-length / 2 + 0.15",
+            "depth / 2 - 0.15",
+            "depth / 2 - 0.08",
+        ),
+        (
+            "table-leg-d",
+            "length / 2 - 0.15",
+            "length / 2 - 0.08",
+            "depth / 2 - 0.15",
+            "depth / 2 - 0.08",
+        ),
+    ] {
+        body.push(solid(
+            name,
+            cuboid([x0, "0", z0], [x1, "height - 0.04", z1]),
+            Some("apex.shell"),
+            Some("table > 0.5"),
+        ));
+    }
+    body.push(solid(
+        "apron-x",
+        cuboid(
+            ["-length / 2 + 0.15", "height - 0.14", "-depth / 2 + 0.08"],
+            ["length / 2 - 0.15", "height - 0.04", "-depth / 2 + 0.13"],
+        ),
+        Some("apex.shell"),
+        Some("table > 0.5"),
+    ));
+    body.push(solid(
+        "apron-x2",
+        cuboid(
+            ["-length / 2 + 0.15", "height - 0.14", "depth / 2 - 0.13"],
+            ["length / 2 - 0.15", "height - 0.04", "depth / 2 - 0.08"],
+        ),
+        Some("apex.shell"),
+        Some("table > 0.5"),
+    ));
+    body.push(solid(
+        "bin-body",
+        cuboid(["-0.2", "0", "-0.2"], ["0.2", "height - 0.06", "0.2"]),
+        Some("apex.shell"),
+        Some("bin > 0.5"),
+    ));
+    body.push(solid(
+        "bin-lid",
+        cuboid(
+            ["-0.23", "height - 0.07", "-0.23"],
+            ["0.23", "height", "0.23"],
+        ),
+        Some("apex.wood"),
+        Some("bin > 0.5"),
+    ));
     ComponentDefinition {
         opening: None,
         default_species: Some("apex.bench.with-back".into()),
-        genus: Some(point_genus(vec![
-            solid(
-                "leg-l",
-                cuboid(
-                    ["-length / 2 + 0.05", "0", "-depth / 2 + 0.05"],
-                    ["-length / 2 + 0.11", "height - 0.02", "depth / 2 - 0.05"],
-                ),
-                None,
-                Some(SEAT),
-            ),
-            solid(
-                "leg-r",
-                cuboid(
-                    ["length / 2 - 0.11", "0", "-depth / 2 + 0.05"],
-                    ["length / 2 - 0.05", "height - 0.02", "depth / 2 - 0.05"],
-                ),
-                None,
-                Some(SEAT),
-            ),
-            solid(
-                "stretcher",
-                cuboid(
-                    ["-length / 2 + 0.11", "0.06", "-0.015"],
-                    ["length / 2 - 0.11", "0.1", "0.015"],
-                ),
-                None,
-                Some(SEAT),
-            ),
-            seat("slat-0", "-depth / 2 + 0.04", "-depth / 2 + 0.09"),
-            seat("slat-1", "-depth / 2 + 0.13", "-depth / 2 + 0.18"),
-            seat("slat-2", "depth / 2 - 0.18", "depth / 2 - 0.13"),
-            seat("slat-3", "depth / 2 - 0.09", "depth / 2 - 0.04"),
-            back("back-0", "height + 0.05", "height + 0.11"),
-            back("back-1", "height + 0.15", "height + 0.21"),
-            back("back-2", "height + 0.25", "height + 0.4"),
-            solid(
-                "table-top",
-                cuboid(
-                    ["-length / 2", "height - 0.04", "-depth / 2"],
-                    ["length / 2", "height", "depth / 2"],
-                ),
-                Some("apex.wood"),
-                Some("table > 0.5"),
-            ),
-            solid(
-                "table-leg",
-                cuboid(
-                    ["-length / 2 + 0.06", "0", "-depth / 2 + 0.06"],
-                    ["-length / 2 + 0.12", "height - 0.04", "-depth / 2 + 0.12"],
-                ),
-                None,
-                Some("table > 0.5"),
-            ),
-            solid(
-                "table-leg-b",
-                cuboid(
-                    ["length / 2 - 0.12", "0", "-depth / 2 + 0.06"],
-                    ["length / 2 - 0.06", "height - 0.04", "-depth / 2 + 0.12"],
-                ),
-                None,
-                Some("table > 0.5"),
-            ),
-            solid(
-                "table-leg-c",
-                cuboid(
-                    ["-length / 2 + 0.06", "0", "depth / 2 - 0.12"],
-                    ["-length / 2 + 0.12", "height - 0.04", "depth / 2 - 0.06"],
-                ),
-                None,
-                Some("table > 0.5"),
-            ),
-            solid(
-                "table-leg-d",
-                cuboid(
-                    ["length / 2 - 0.12", "0", "depth / 2 - 0.12"],
-                    ["length / 2 - 0.06", "height - 0.04", "depth / 2 - 0.06"],
-                ),
-                None,
-                Some("table > 0.5"),
-            ),
-            solid(
-                "bin-body",
-                cuboid(["-0.2", "0", "-0.2"], ["0.2", "height - 0.06", "0.2"]),
-                None,
-                Some("bin > 0.5"),
-            ),
-            solid(
-                "bin-lid",
-                cuboid(
-                    ["-0.23", "height - 0.07", "-0.23"],
-                    ["0.23", "height", "0.23"],
-                ),
-                Some("apex.wood"),
-                Some("bin > 0.5"),
-            ),
-        ])),
+        genus: Some(genus(vec![], body)),
         id: "apex.bench".into(),
         display_name: "Bench".into(),
         category: "furniture".into(),
@@ -240,7 +405,7 @@ pub(crate) fn bench() -> ComponentDefinition {
         ],
         recipe: extrude(Expr::param("length"), Expr::param("depth"), "height"),
         descriptor: Descriptor::new(
-            "Park bench: a slatted seat on a steel frame, facing local +z. Species choose a back, a backless seat, a table, or a litter bin.",
+            "Park bench: wood slats on steel end frames that stand on the ground, facing local +z. A back is carried by the rear posts. Species choose a back, a backless seat, a table, or a litter bin.",
         )
         .points("point: one plan point. Rotation yaws the seat; local +z is the direction people face.")
         .constraint("length, height and depth are metres")
@@ -253,90 +418,235 @@ pub(crate) fn bench() -> ComponentDefinition {
         ifc_entity: Some("IfcFurnishingElement".into()),
         joinable: false,
         viewport_edit: false,
+        light: None,
     }
 }
 
-/// Stylized tree: a tapered trunk and either a broad canopy or two cones.
+fn trunk(body: &mut Vec<BodyItem>) {
+    let mut flare = solid(
+        "flare",
+        revolve(
+            &[
+                "0",
+                "0",
+                "trunk / 2 * 1.65",
+                "0",
+                "trunk / 2 * 1.15",
+                "height * 0.05",
+                "trunk / 2 * 0.9",
+                "height * 0.12",
+                "0",
+                "height * 0.12",
+            ],
+            7,
+        ),
+        Some("apex.shell"),
+        None,
+    );
+    // Canopy circle in plan. The cut still shows the trunk; the crown is above it.
+    flare.plan = canopy_plan();
+    body.push(flare);
+    body.push(tube(
+        "trunk-low",
+        "trunk / 2 * 1.05",
+        &[
+            ["0", "height * 0.05", "0"],
+            ["canopy * 0.035", "height * 0.30", "canopy * 0.018"],
+        ],
+        None,
+    ));
+    body.push(tube(
+        "trunk-mid",
+        "trunk / 2 * 0.62",
+        &[
+            ["canopy * 0.02", "height * 0.22", "canopy * 0.01"],
+            ["-canopy * 0.04", "height * 0.46", "canopy * 0.03"],
+            ["canopy * 0.05", "height * 0.62", "-canopy * 0.02"],
+        ],
+        None,
+    ));
+    body.push(tube(
+        "trunk-top",
+        "trunk / 2 * 0.34",
+        &[
+            ["canopy * 0.03", "height * 0.54", "-canopy * 0.01"],
+            ["canopy * 0.09", "height * 0.74", "canopy * 0.04"],
+        ],
+        None,
+    ));
+}
+
+fn broad_limbs(body: &mut Vec<BodyItem>) {
+    let r = "trunk / 2 * 0.42";
+    body.push(tube(
+        "limb-a",
+        r,
+        &[
+            ["0", "height * 0.48", "0"],
+            ["canopy * 0.18", "height * 0.60", "canopy * 0.06"],
+            ["canopy * 0.40", "height * 0.70", "canopy * 0.12"],
+        ],
+        Some(BROAD),
+    ));
+    body.push(tube(
+        "limb-b",
+        r,
+        &[
+            ["0", "height * 0.44", "0"],
+            ["-canopy * 0.16", "height * 0.56", "-canopy * 0.08"],
+            ["-canopy * 0.38", "height * 0.66", "-canopy * 0.16"],
+        ],
+        Some(BROAD),
+    ));
+    body.push(tube(
+        "limb-c",
+        r,
+        &[
+            ["0", "height * 0.52", "0"],
+            ["canopy * 0.05", "height * 0.62", "-canopy * 0.20"],
+            ["canopy * 0.12", "height * 0.74", "-canopy * 0.40"],
+        ],
+        Some(BROAD),
+    ));
+}
+
+fn crown_blob(
+    refs: &mut Vec<RefGeom>,
+    body: &mut Vec<BodyItem>,
+    id: &str,
+    center: [&str; 3],
+    radii: [&str; 2],
+) {
+    let [cx, cy, cz] = center;
+    let [rx, rz] = radii;
+    let axis = format!("{id}-axis");
+    let left = format!("({cx}) - ({rx})");
+    let right = format!("({cx}) + ({rx})");
+    let out = format!("({cz}) + ({rz})");
+    refs.push(line_ref(&axis, [&left, cy, cz], [&right, cy, cz]));
+    body.push(revolve_about(
+        id,
+        &axis,
+        Axis::Y,
+        tri_sketch([&left, cz], [cx, &out], [&right, cz]),
+        6,
+        "apex.foliage",
+        Some(BROAD),
+    ));
+}
+
+fn whorl(
+    refs: &mut Vec<RefGeom>,
+    body: &mut Vec<BodyItem>,
+    id: &str,
+    foot: [&str; 3],
+    tip_y: &str,
+    radius: &str,
+) {
+    let [ox, oz, y0] = foot;
+    let axis = format!("{id}-axis");
+    let wide_x = format!("({ox}) + ({radius})");
+    let wide_y = format!("({y0}) + (({tip_y}) - ({y0})) * 0.16");
+    refs.push(line_ref(&axis, [ox, y0, oz], [ox, tip_y, oz]));
+    body.push(revolve_about(
+        id,
+        &axis,
+        Axis::Z,
+        tri_sketch([ox, y0], [&wide_x, &wide_y], [ox, tip_y]),
+        6,
+        "apex.foliage",
+        Some(CONIFER),
+    ));
+}
+
+/// A tree: flared leaning trunk, a few limbs, and an irregular crown.
+/// A conifer is the same trunk under four offset branch whorls.
 pub(crate) fn tree() -> ComponentDefinition {
+    let mut refs = Vec::new();
+    let mut body = Vec::new();
+    trunk(&mut body);
+    broad_limbs(&mut body);
+    body.push(solid(
+        "crown",
+        revolve(
+            &[
+                "0",
+                "height * 0.46",
+                "canopy / 2 * 0.28",
+                "height * 0.52",
+                "canopy / 2 * 0.50",
+                "height * 0.64",
+                "canopy / 2 * 0.58",
+                "height * 0.74",
+                "canopy / 2 * 0.42",
+                "height * 0.86",
+                "canopy / 2 * 0.18",
+                "height * 0.96",
+                "0",
+                "height",
+            ],
+            8,
+        ),
+        Some("apex.foliage"),
+        Some(BROAD),
+    ));
+    crown_blob(
+        &mut refs,
+        &mut body,
+        "blob-a",
+        ["canopy * 0.34", "height * 0.72", "canopy * 0.10"],
+        ["canopy * 0.20", "canopy * 0.16"],
+    );
+    crown_blob(
+        &mut refs,
+        &mut body,
+        "blob-b",
+        ["-canopy * 0.30", "height * 0.68", "-canopy * 0.12"],
+        ["canopy * 0.18", "canopy * 0.20"],
+    );
+    crown_blob(
+        &mut refs,
+        &mut body,
+        "blob-c",
+        ["canopy * 0.06", "height * 0.78", "-canopy * 0.32"],
+        ["canopy * 0.16", "canopy * 0.18"],
+    );
+    whorl(
+        &mut refs,
+        &mut body,
+        "whorl-0",
+        ["canopy * 0.02", "0", "height * 0.26"],
+        "height * 0.52",
+        "canopy / 2",
+    );
+    whorl(
+        &mut refs,
+        &mut body,
+        "whorl-1",
+        ["-canopy * 0.03", "canopy * 0.02", "height * 0.40"],
+        "height * 0.68",
+        "canopy / 2 * 0.76",
+    );
+    whorl(
+        &mut refs,
+        &mut body,
+        "whorl-2",
+        ["canopy * 0.015", "-canopy * 0.025", "height * 0.54"],
+        "height * 0.82",
+        "canopy / 2 * 0.52",
+    );
+    whorl(
+        &mut refs,
+        &mut body,
+        "whorl-3",
+        ["0", "canopy * 0.01", "height * 0.68"],
+        "height",
+        "canopy / 2 * 0.30",
+    );
     ComponentDefinition {
         opening: None,
         default_species: Some("apex.tree.deciduous".into()),
-        genus: Some(point_genus(vec![
-            solid(
-                "trunk",
-                revolve(
-                    &[
-                        "0",
-                        "0",
-                        "trunk / 2",
-                        "0",
-                        "trunk / 2 * 0.7",
-                        "height * 0.42",
-                        "0",
-                        "height * 0.42",
-                    ],
-                    8,
-                ),
-                None,
-                None,
-            ),
-            solid(
-                "canopy",
-                revolve(
-                    &[
-                        "0",
-                        "height * 0.28",
-                        "canopy / 2 * 0.5",
-                        "height * 0.328",
-                        "canopy / 2 * 0.866",
-                        "height * 0.46",
-                        "canopy / 2",
-                        "height * 0.64",
-                        "canopy / 2 * 0.866",
-                        "height * 0.82",
-                        "canopy / 2 * 0.5",
-                        "height * 0.972",
-                        "0",
-                        "height",
-                    ],
-                    8,
-                ),
-                Some("apex.foliage"),
-                Some("conifer < 0.5"),
-            ),
-            solid(
-                "cone-low",
-                revolve(
-                    &[
-                        "0",
-                        "height * 0.3",
-                        "canopy / 2",
-                        "height * 0.34",
-                        "0",
-                        "height * 0.72",
-                    ],
-                    8,
-                ),
-                Some("apex.foliage"),
-                Some("conifer > 0.5"),
-            ),
-            solid(
-                "cone-high",
-                revolve(
-                    &[
-                        "0",
-                        "height * 0.55",
-                        "canopy / 2 * 0.72",
-                        "height * 0.58",
-                        "0",
-                        "height",
-                    ],
-                    8,
-                ),
-                Some("apex.foliage"),
-                Some("conifer > 0.5"),
-            ),
-        ])),
+        genus: Some(genus(refs, body)),
         id: "apex.tree".into(),
         display_name: "Tree".into(),
         category: "planting".into(),
@@ -358,7 +668,7 @@ pub(crate) fn tree() -> ComponentDefinition {
         ],
         recipe: extrude(Expr::param("canopy"), Expr::param("trunk"), "height"),
         descriptor: Descriptor::new(
-            "Stylized tree: a trunk and a broad canopy, or a conifer of two cones. Polygon count stays small (about a hundred triangles).",
+            "Tree: a flared trunk that leans, three limbs and an uneven crown of overlapping masses, or a conifer of four offset branch whorls on the same trunk. Plan draws the canopy as a circle. Polygon count stays in the low hundreds.",
         )
         .points("point: one plan point at the trunk")
         .constraint("height, canopy and trunk are metres")
@@ -371,138 +681,174 @@ pub(crate) fn tree() -> ComponentDefinition {
         ifc_entity: Some("IfcGeographicElement".into()),
         joinable: false,
         viewport_edit: false,
+        light: None,
     }
 }
 
 const POLE: &str = "bollard + ground < 0.5";
 
-/// Luminaire. The head is emissive and a thin disc under it is a glow pool.
-/// Neither casts light; the viewport only draws them bright.
+/// Source and aim in the genus frame. The pole lens is the underside of the
+/// head (local +x, shining down). A bollard and a ground light shine up from
+/// the top of the head. Spread is radians.
+fn light_emission() -> LightEmission {
+    LightEmission {
+        position: [
+            ex("if(bollard + ground > 0.5, 0, 0.62)"),
+            ex("if(bollard + ground > 0.5, height, height - 0.2)"),
+            ex("0"),
+        ],
+        direction: [ex("0"), ex("if(bollard + ground > 0.5, 1, -1)"), ex("0")],
+        spread_angle: ex("if(bollard > 0.5, 2.4, if(ground > 0.5, 1.2, 1.05))"),
+        beam_angle: ex("if(bollard > 0.5, 1.4, if(ground > 0.5, 0.6, 0.55))"),
+        radius: ex("if(bollard > 0.5, 4, if(ground > 0.5, 2.5, 10))"),
+    }
+}
+
+/// Luminaire. The head is the source: a pole lens under the arm, a bollard
+/// cap, or a path lens. Nothing is drawn on the ground.
 pub(crate) fn light() -> ComponentDefinition {
     ComponentDefinition {
         opening: None,
         default_species: Some("apex.light.pole".into()),
-        genus: Some(point_genus(vec![
-            solid(
-                "pole",
-                revolve(
-                    &["0", "0", "0.045", "0", "0.045", "height", "0", "height"],
-                    8,
+        genus: Some(genus(
+            vec![],
+            vec![
+                solid(
+                    "pole",
+                    revolve(
+                        &["0", "0", "0.045", "0", "0.045", "height", "0", "height"],
+                        8,
+                    ),
+                    Some("apex.shell"),
+                    Some(POLE),
                 ),
-                None,
-                Some(POLE),
-            ),
-            solid(
-                "arm",
-                cuboid(
-                    ["0.02", "height - 0.08", "-0.025"],
-                    ["0.62", "height - 0.02", "0.025"],
+                solid(
+                    "arm",
+                    cuboid(
+                        ["0.02", "height - 0.07", "-0.025"],
+                        ["0.56", "height - 0.02", "0.025"],
+                    ),
+                    Some("apex.shell"),
+                    Some(POLE),
                 ),
-                None,
-                Some(POLE),
-            ),
-            solid(
-                "head",
-                cuboid(
-                    ["0.46", "height - 0.2", "-0.11"],
-                    ["0.78", "height - 0.05", "0.11"],
+                solid(
+                    "housing",
+                    cuboid(
+                        ["0.48", "height - 0.16", "-0.10"],
+                        ["0.76", "height - 0.04", "0.10"],
+                    ),
+                    Some("apex.shell"),
+                    Some(POLE),
                 ),
-                Some("apex.emissive"),
-                Some(POLE),
-            ),
-            solid(
-                "bollard",
-                revolve(
-                    &[
-                        "0",
-                        "0",
-                        "0.055",
-                        "0",
-                        "0.055",
-                        "height * 0.82",
-                        "0",
-                        "height * 0.82",
-                    ],
-                    8,
+                // Lens on the underside. Local +x is over the path; the
+                // bright face points down.
+                solid(
+                    "head",
+                    cuboid(
+                        ["0.50", "height - 0.20", "-0.08"],
+                        ["0.74", "height - 0.15", "0.08"],
+                    ),
+                    Some("apex.emissive"),
+                    Some(POLE),
                 ),
-                None,
-                Some("bollard > 0.5"),
-            ),
-            solid(
-                "bollard-head",
-                revolve(
-                    &[
-                        "0",
-                        "height * 0.78",
-                        "0.09",
-                        "height * 0.78",
-                        "0.09",
-                        "height",
-                        "0",
-                        "height",
-                    ],
-                    8,
+                solid(
+                    "bollard",
+                    revolve(
+                        &[
+                            "0",
+                            "0",
+                            "0.05",
+                            "0",
+                            "0.05",
+                            "height * 0.80",
+                            "0",
+                            "height * 0.80",
+                        ],
+                        8,
+                    ),
+                    Some("apex.shell"),
+                    Some("bollard > 0.5"),
                 ),
-                Some("apex.emissive"),
-                Some("bollard > 0.5"),
-            ),
-            solid(
-                "ground-body",
-                revolve(
-                    &[
-                        "0",
-                        "0",
-                        "0.11",
-                        "0",
-                        "0.11",
-                        "height * 0.55",
-                        "0",
-                        "height * 0.55",
-                    ],
-                    8,
+                solid(
+                    "bollard-neck",
+                    revolve(
+                        &[
+                            "0",
+                            "height * 0.76",
+                            "0.08",
+                            "height * 0.76",
+                            "0.085",
+                            "height * 0.90",
+                            "0.05",
+                            "height * 0.94",
+                            "0",
+                            "height * 0.94",
+                        ],
+                        8,
+                    ),
+                    Some("apex.shell"),
+                    Some("bollard > 0.5"),
                 ),
-                None,
-                Some("ground > 0.5"),
-            ),
-            solid(
-                "ground-lens",
-                revolve(
-                    &[
-                        "0",
-                        "height * 0.45",
-                        "0.07",
-                        "height * 0.45",
-                        "0.07",
-                        "height",
-                        "0",
-                        "height",
-                    ],
-                    8,
+                solid(
+                    "bollard-head",
+                    revolve(
+                        &[
+                            "0",
+                            "height * 0.90",
+                            "0.055",
+                            "height * 0.90",
+                            "0.062",
+                            "height * 0.96",
+                            "0.02",
+                            "height",
+                            "0",
+                            "height",
+                        ],
+                        8,
+                    ),
+                    Some("apex.emissive"),
+                    Some("bollard > 0.5"),
                 ),
-                Some("apex.emissive"),
-                Some("ground > 0.5"),
-            ),
-            // A draped path crust tops out about 120 mm above the terrain,
-            // a flat plaza about 50 mm. The pool sits just above the path.
-            solid(
-                "pool",
-                revolve(
-                    &[
-                        "0",
-                        "0.14",
-                        "1.55 * (1 - bollard) * (1 - ground) + 0.72 * bollard + 0.42 * ground",
-                        "0.14",
-                        "1.55 * (1 - bollard) * (1 - ground) + 0.72 * bollard + 0.42 * ground",
-                        "0.155",
-                        "0",
-                        "0.155",
-                    ],
-                    10,
+                solid(
+                    "ground-body",
+                    revolve(
+                        &[
+                            "0",
+                            "0",
+                            "0.10",
+                            "0",
+                            "0.10",
+                            "height * 0.55",
+                            "0",
+                            "height * 0.55",
+                        ],
+                        8,
+                    ),
+                    Some("apex.shell"),
+                    Some("ground > 0.5"),
                 ),
-                Some("apex.glow"),
-                None,
-            ),
-        ])),
+                solid(
+                    "ground-lens",
+                    revolve(
+                        &[
+                            "0",
+                            "height * 0.42",
+                            "0.065",
+                            "height * 0.42",
+                            "0.07",
+                            "height * 0.72",
+                            "0.04",
+                            "height",
+                            "0",
+                            "height",
+                        ],
+                        8,
+                    ),
+                    Some("apex.emissive"),
+                    Some("ground > 0.5"),
+                ),
+            ],
+        )),
         id: "apex.light".into(),
         display_name: "Light".into(),
         category: "lighting".into(),
@@ -519,7 +865,7 @@ pub(crate) fn light() -> ComponentDefinition {
         ],
         recipe: extrude(Expr::constant(0.2), Expr::constant(0.2), "height"),
         descriptor: Descriptor::new(
-            "Luminaire. A pole light is a tall shaft with a head over local +x; a bollard is a low post; a ground light is a path lens. The head is drawn bright, with a soft pool on the ground. It does not illuminate other geometry.",
+            "Luminaire. A pole light is a shaft, an arm along local +x and a lens on the underside of the head aimed down. A bollard shines up and around from the cap. A ground light is a path lens aimed up. The bright part is the source. Nothing is drawn on the ground, and the fixture does not illuminate other geometry. Export records the source point and aim on IfcLightFixture.",
         )
         .points("point: one plan point. Rotation yaws the head; local +x reaches over the path.")
         .constraint("height is metres; bollard and ground-light species set their own height")
@@ -532,6 +878,7 @@ pub(crate) fn light() -> ComponentDefinition {
         ifc_entity: Some("IfcLightFixture".into()),
         joinable: false,
         viewport_edit: false,
+        light: Some(light_emission()),
     }
 }
 
@@ -655,6 +1002,74 @@ mod tests {
         tag_lengths(mesh).iter().any(|t| (*t - tag).abs() < 0.2)
     }
 
+    fn max_y_with_tag(mesh: &apex_geometry::TriangleMesh, tag: f32) -> f32 {
+        let mut y = f32::MIN;
+        for (i, n) in mesh.normals.chunks(3).enumerate() {
+            let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+            if (len - tag).abs() > 0.3 {
+                continue;
+            }
+            y = y.max(mesh.positions[i * 3 + 1]);
+        }
+        y
+    }
+
+    /// Largest gap between wood-triangle centroids across the seat.
+    fn seat_gap(mesh: &apex_geometry::TriangleMesh) -> (usize, f32) {
+        let mut zs = Vec::new();
+        for tri in mesh.indices.chunks(3) {
+            let v = tri[0] as usize;
+            let n = &mesh.normals[v * 3..v * 3 + 3];
+            let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+            if (len - 5.0).abs() > 0.3 {
+                continue;
+            }
+            let mut c = [0.0_f32; 3];
+            for &index in tri {
+                let p = &mesh.positions[index as usize * 3..];
+                c[0] += p[0];
+                c[1] += p[1];
+                c[2] += p[2];
+            }
+            let y = c[1] / 3.0;
+            if !(0.40..0.50).contains(&y) {
+                continue;
+            }
+            zs.push(c[2] / 3.0);
+        }
+        zs.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        let gap = zs.windows(2).map(|w| w[1] - w[0]).fold(0.0_f32, f32::max);
+        (zs.len(), gap)
+    }
+
+    /// Horizontal radius of shell vertices in a height band, about their own
+    /// centroid, so a lean does not look like a thicker trunk.
+    fn shell_radius(mesh: &apex_geometry::TriangleMesh, y0: f32, y1: f32) -> f32 {
+        let mut pts = Vec::new();
+        for (i, n) in mesh.normals.chunks(3).enumerate() {
+            let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+            if (len - 7.0).abs() > 0.3 {
+                continue;
+            }
+            let y = mesh.positions[i * 3 + 1];
+            if y < y0 || y > y1 {
+                continue;
+            }
+            pts.push([mesh.positions[i * 3], mesh.positions[i * 3 + 2]]);
+        }
+        if pts.is_empty() {
+            return 0.0;
+        }
+        let (sx, sz) = pts.iter().fold((0.0, 0.0), |a, p| (a.0 + p[0], a.1 + p[1]));
+        let (cx, cz) = (sx / pts.len() as f32, sz / pts.len() as f32);
+        pts.iter()
+            .map(|p| {
+                let (dx, dz) = (p[0] - cx, p[1] - cz);
+                (dx * dx + dz * dz).sqrt()
+            })
+            .fold(0.0, f32::max)
+    }
+
     #[test]
     fn park_genera_build_meshes_and_tags() {
         let bench = place("apex.bench", ParamMap::new());
@@ -663,8 +1078,21 @@ mod tests {
             "bench {}",
             bench.triangle_count()
         );
-        assert!(has_tag(&bench, 1.0), "steel legs {:?}", tag_lengths(&bench));
+        assert!(
+            has_tag(&bench, 7.0),
+            "steel frame {:?}",
+            tag_lengths(&bench)
+        );
         assert!(has_tag(&bench, 5.0), "wood slats {:?}", tag_lengths(&bench));
+        let (blo, _) = bench.aabb().expect("bench aabb");
+        assert!(blo[1].abs() < 1e-3, "legs reach the ground {}", blo[1]);
+        assert!(
+            max_y_with_tag(&bench, 7.0) > 0.8,
+            "rear posts should rise to the back"
+        );
+        let (seat_n, gap) = seat_gap(&bench);
+        assert!(seat_n > 8, "seat triangles {seat_n}");
+        assert!(gap < 0.04, "missing seat slat, gap {gap}");
 
         let backless = place(
             "apex.bench",
@@ -676,21 +1104,33 @@ mod tests {
             backless.triangle_count(),
             bench.triangle_count()
         );
+        let (lo, hi) = backless.aabb().expect("backless aabb");
+        assert!(lo[1].abs() < 1e-3, "backless feet {}", lo[1]);
+        assert!(hi[1] < 0.5, "backless should stop at the seat {}", hi[1]);
+        let (n, gap) = seat_gap(&backless);
+        assert!(n > 8 && gap < 0.04, "backless seat {n} gap {gap}");
 
         let table = place(
             "apex.bench",
             ParamMap::new().with("species", ParamValue::Text("apex.bench.table".into())),
         );
-        let (_, table_hi) = table.aabb().expect("table aabb");
-        assert!(
-            (table_hi[1] - 0.74).abs() < 0.05,
-            "table height {}",
-            table_hi[1]
-        );
+        let (tlo, thi) = table.aabb().expect("table aabb");
+        assert!(tlo[1].abs() < 1e-3, "table feet {}", tlo[1]);
+        assert!((thi[1] - 0.74).abs() < 0.05, "table height {}", thi[1]);
+        assert!(has_tag(&table, 7.0), "table legs {:?}", tag_lengths(&table));
 
         let deciduous = place("apex.tree", ParamMap::new());
-        assert!(deciduous.triangle_count() > 20);
-        assert!(has_tag(&deciduous, 1.0));
+        assert!(deciduous.triangle_count() > 80);
+        assert!(
+            deciduous.triangle_count() < 2000,
+            "deciduous {}",
+            deciduous.triangle_count()
+        );
+        assert!(
+            has_tag(&deciduous, 7.0),
+            "bark {:?}",
+            tag_lengths(&deciduous)
+        );
         assert!(
             has_tag(&deciduous, 5.0),
             "foliage {:?}",
@@ -698,6 +1138,16 @@ mod tests {
         );
         let (dec_lo, dec_hi) = deciduous.aabb().expect("tree aabb");
         let dec_width = dec_hi[0] - dec_lo[0];
+        assert!((dec_hi[1] - 6.5).abs() < 0.15, "tree height {}", dec_hi[1]);
+        // Below the limbs, so a branch does not look like a thick trunk.
+        let base = shell_radius(&deciduous, 0.0, 0.04);
+        let mid = shell_radius(&deciduous, 1.15, 1.55);
+        assert!(
+            base > mid * 1.25,
+            "trunk should flare: base {base} mid {mid}"
+        );
+        let reach = shell_radius(&deciduous, 3.5, 5.0);
+        assert!(reach > 0.8, "limbs should leave the trunk, reach {reach}");
 
         let conifer = place(
             "apex.tree",
@@ -710,33 +1160,89 @@ mod tests {
             "conifer {con_width} should be narrower than deciduous {dec_width}"
         );
         assert!(has_tag(&conifer, 5.0));
+        assert!(has_tag(&conifer, 7.0));
+        assert!(con_hi[1] > 6.0, "conifer height {}", con_hi[1]);
+        // Four whorls, not one turned shape: foliage in the lower and upper crown.
+        assert!(shell_or_foliage_in(&conifer, 2.0, 3.5));
+        assert!(shell_or_foliage_in(&conifer, 6.5, 9.5));
+
+        let ornamental = place(
+            "apex.tree",
+            ParamMap::new().with("species", ParamValue::Text("apex.tree.ornamental".into())),
+        );
+        let (_, ohi) = ornamental.aabb().expect("ornamental");
+        assert!(ohi[1] < 4.0 && ohi[1] > 2.5, "ornamental height {}", ohi[1]);
+        assert!(has_tag(&ornamental, 5.0));
 
         let pole = place("apex.light", ParamMap::new());
-        let (_, pole_hi) = pole.aabb().expect("pole aabb");
-        assert!(pole_hi[1] > 4.0, "pole height {}", pole_hi[1]);
+        let (plo, phi) = pole.aabb().expect("pole aabb");
+        assert!(phi[1] > 4.0, "pole height {}", phi[1]);
+        assert!(
+            phi[0] < 1.0 && plo[0] > -0.2,
+            "no ground disc {:?} {:?}",
+            plo,
+            phi
+        );
         assert!(has_tag(&pole, 4.0), "head {:?}", tag_lengths(&pole));
-        assert!(has_tag(&pole, 6.0), "pool {:?}", tag_lengths(&pole));
+        assert!(!has_tag(&pole, 6.0), "glow pool {:?}", tag_lengths(&pole));
 
         let bollard = place(
             "apex.light",
             ParamMap::new().with("species", ParamValue::Text("apex.light.bollard".into())),
         );
-        let (_, bollard_hi) = bollard.aabb().expect("bollard aabb");
-        assert!(
-            bollard_hi[1] < 1.2 && bollard_hi[1] > 0.7,
-            "bollard height {}",
-            bollard_hi[1]
-        );
+        let (blo, bhi) = bollard.aabb().expect("bollard aabb");
+        assert!(bhi[1] < 1.2 && bhi[1] > 0.7, "bollard height {}", bhi[1]);
+        assert!(blo[0] > -0.2 && bhi[0] < 0.2, "bollard has no pool");
         assert!(has_tag(&bollard, 4.0));
-        assert!(has_tag(&bollard, 6.0));
+        assert!(!has_tag(&bollard, 6.0));
 
         let ground = place(
             "apex.light",
             ParamMap::new().with("species", ParamValue::Text("apex.light.ground".into())),
         );
-        let (_, ground_hi) = ground.aabb().expect("ground aabb");
-        assert!(ground_hi[1] < 0.25, "ground light height {}", ground_hi[1]);
+        let (glo, ghi) = ground.aabb().expect("ground aabb");
+        assert!(ghi[1] < 0.25, "ground light height {}", ghi[1]);
+        assert!(glo[0] > -0.2 && ghi[0] < 0.2, "ground light has no pool");
         assert!(has_tag(&ground, 4.0));
+        assert!(!has_tag(&ground, 6.0));
+    }
+
+    fn shell_or_foliage_in(mesh: &apex_geometry::TriangleMesh, y0: f32, y1: f32) -> bool {
+        mesh.positions.chunks(3).any(|p| {
+            let y = p[1];
+            y >= y0 && y <= y1
+        })
+    }
+
+    #[test]
+    fn light_emission_follows_the_head() {
+        let reg = crate::ComponentRegistry::with_builtins();
+        let def = reg.get("apex.light").expect("light");
+        let emission = def.light.as_ref().expect("emission");
+        let eval = |species: &str| {
+            let raw = ParamMap::new().with("species", ParamValue::Text(species.into()));
+            let params = reg.eval_params("apex.light", &reg.typed_params("apex.light", &raw));
+            emission.evaluate(&params.expect("params")).expect("eval")
+        };
+        let pole = eval("apex.light.pole");
+        assert!((pole.position[0] - 0.62).abs() < 1e-6);
+        assert!((pole.position[1] - (4.5 - 0.2)).abs() < 1e-6);
+        assert!(
+            (pole.direction[1] + 1.0).abs() < 1e-6,
+            "{:?}",
+            pole.direction
+        );
+        assert!(pole.spread_angle > pole.beam_angle);
+
+        let bollard = eval("apex.light.bollard");
+        assert!(bollard.position[0].abs() < 1e-6);
+        assert!((bollard.position[1] - 0.82).abs() < 1e-6);
+        assert!((bollard.direction[1] - 1.0).abs() < 1e-6);
+        assert!(bollard.spread_angle > 2.0, "bollard spreads around");
+
+        let ground = eval("apex.light.ground");
+        assert!((ground.position[1] - 0.08).abs() < 1e-6);
+        assert!((ground.direction[1] - 1.0).abs() < 1e-6);
     }
 
     #[test]
@@ -758,9 +1264,9 @@ mod tests {
         assert!(ms < 50.0, "bench edit took {ms:.2} ms");
         let mesh = project.document().get_mesh(id).expect("mesh");
         let (lo, hi) = mesh.aabb().expect("aabb");
-        // Legs sit 50 mm in from each end of `length`.
+        // Seat slats stop 30 mm short of each end of `length`.
         assert!(
-            (hi[0] - lo[0] - 2.0).abs() < 0.05,
+            (hi[0] - lo[0] - 2.04).abs() < 0.05,
             "length {}",
             hi[0] - lo[0]
         );

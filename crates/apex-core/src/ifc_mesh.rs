@@ -72,6 +72,7 @@ pub fn ifc_mesh_definition() -> ComponentDefinition {
         ifc_entity: Some("IfcBuildingElementProxy".into()),
         joinable: false,
         viewport_edit: false,
+        light: None,
     }
 }
 

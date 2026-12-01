@@ -1365,6 +1365,7 @@ fn wall() -> ComponentDefinition {
         ifc_entity: Some("IfcWall".into()),
         joinable: true,
         viewport_edit: false,
+        light: None,
     }
 }
 
@@ -1409,6 +1410,7 @@ fn column() -> ComponentDefinition {
         ifc_entity: Some("IfcColumn".into()),
         joinable: false,
         viewport_edit: false,
+        light: None,
     }
 }
 
@@ -1446,6 +1448,7 @@ fn beam() -> ComponentDefinition {
         ifc_entity: Some("IfcBeam".into()),
         joinable: true,
         viewport_edit: false,
+        light: None,
     }
 }
 
@@ -1480,6 +1483,7 @@ fn slab() -> ComponentDefinition {
         ifc_entity: Some("IfcSlab".into()),
         joinable: false,
         viewport_edit: false,
+        light: None,
     }
 }
 
@@ -1521,6 +1525,7 @@ fn boolean() -> ComponentDefinition {
         ifc_entity: Some("IfcBooleanResult".into()),
         joinable: false,
         viewport_edit: false,
+        light: None,
     }
 }
 
@@ -1763,6 +1768,7 @@ fn door() -> ComponentDefinition {
         ifc_entity: Some("IfcDoor".into()),
         joinable: false,
         viewport_edit: false,
+        light: None,
     }
 }
 
@@ -1803,6 +1809,7 @@ fn window() -> ComponentDefinition {
         ifc_entity: Some("IfcWindow".into()),
         joinable: false,
         viewport_edit: false,
+        light: None,
     }
 }
 
@@ -1838,6 +1845,7 @@ fn opening_part_genus(id: &str, name: &str, part: OpeningPartKind) -> ComponentD
         ifc_entity: None,
         joinable: false,
         viewport_edit: false,
+        light: None,
     }
 }
 
@@ -1870,6 +1878,7 @@ fn slab_opening() -> ComponentDefinition {
         ifc_entity: Some("IfcOpeningElement".into()),
         joinable: false,
         viewport_edit: false,
+        light: None,
     }
 }
 
@@ -1903,6 +1912,7 @@ fn stair() -> ComponentDefinition {
         ifc_entity: Some("IfcStair".into()),
         joinable: false,
         viewport_edit: false,
+        light: None,
     }
 }
 
@@ -1934,6 +1944,7 @@ fn roof_flat() -> ComponentDefinition {
         ifc_entity: Some("IfcRoof".into()),
         joinable: false,
         viewport_edit: false,
+        light: None,
     }
 }
 
@@ -1979,6 +1990,7 @@ fn roof_pitched() -> ComponentDefinition {
         ifc_entity: Some("IfcRoof".into()),
         joinable: false,
         viewport_edit: false,
+        light: None,
     }
 }
 
@@ -2014,6 +2026,7 @@ fn pipe() -> ComponentDefinition {
         ifc_entity: Some("IfcFlowSegment".into()),
         joinable: false,
         viewport_edit: false,
+        light: None,
     }
 }
 
@@ -2047,6 +2060,7 @@ fn duct() -> ComponentDefinition {
         ifc_entity: Some("IfcFlowSegment".into()),
         joinable: false,
         viewport_edit: false,
+        light: None,
     }
 }
 
@@ -2080,6 +2094,7 @@ fn cable_tray() -> ComponentDefinition {
         ifc_entity: Some("IfcCableCarrierSegment".into()),
         joinable: false,
         viewport_edit: false,
+        light: None,
     }
 }
 
@@ -2124,6 +2139,7 @@ fn fence() -> ComponentDefinition {
         ifc_entity: Some("IfcWall".into()),
         joinable: true,
         viewport_edit: false,
+        light: None,
     }
 }
 
@@ -2194,6 +2210,7 @@ fn site_line() -> ComponentDefinition {
         ifc_entity: Some("IfcBuildingElementProxy".into()),
         joinable: false,
         viewport_edit: false,
+        light: None,
     }
 }
 
@@ -2243,6 +2260,7 @@ fn gate() -> ComponentDefinition {
         ifc_entity: Some("IfcDoor".into()),
         joinable: false,
         viewport_edit: false,
+        light: None,
     }
 }
 
@@ -2299,6 +2317,7 @@ fn site_surface() -> ComponentDefinition {
         ifc_entity: Some("IfcCovering".into()),
         joinable: false,
         viewport_edit: false,
+        light: None,
     }
 }
 
@@ -2352,6 +2371,7 @@ fn terrain() -> ComponentDefinition {
         ifc_entity: Some("IfcSite".into()),
         joinable: false,
         viewport_edit: true,
+        light: None,
     }
 }
 
@@ -2802,6 +2822,7 @@ mod tests {
             ifc_entity: None,
             joinable: false,
             viewport_edit: false,
+            light: None,
             params: vec![],
             recipe: GeometryRecipe::Extrude {
                 profile: ProfileSpec::Circle {
@@ -2843,6 +2864,7 @@ mod tests {
             ifc_entity: None,
             joinable: false,
             viewport_edit: false,
+            light: None,
             params: vec![
                 ParamSpec::length("radius", "Radius", 0.6),
                 ParamSpec::length("thickness", "Top thickness", 0.05),
@@ -2949,6 +2971,7 @@ mod tests {
                 ifc_entity: None,
                 joinable: false,
                 viewport_edit: false,
+                light: None,
                 params: vec![],
                 recipe: GeometryRecipe::Custom {
                     builder_id: "acme.marker".into(),
