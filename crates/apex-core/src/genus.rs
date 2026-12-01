@@ -33,9 +33,15 @@ pub const EMISSIVE_NORMAL_TAG: f32 = 4.0;
 /// picks the colour; the core only marks the triangles.
 pub const ACCENT_NORMAL_TAG: f32 = 5.0;
 
-/// Translucent pool under a luminaire. Drawn with the glass pass, and
-/// dropped in plan and in the selection outline.
+/// Legacy translucent disc. Nothing in the built-in genera emits it.
+/// Kept so a stored material name still takes the glass pass and stays
+/// out of plan and the selection outline.
 pub const GLOW_POOL_TAG: f32 = 6.0;
+
+/// Primary-colour shell that must not enter the kernel union (`solidify`
+/// drops non-unit normals). The viewport paints the element's own albedo.
+/// Tree bark and bench steel use it so overlapping parts stay separate.
+pub const SHELL_NORMAL_TAG: f32 = 7.0;
 
 /// Render role of a genus solid's material name. Ordinary names stay
 /// untagged so existing genera keep unit normals and still fuse. The
@@ -45,6 +51,7 @@ pub fn render_normal_tag(material: &str) -> Option<f32> {
         "apex.emissive" => Some(EMISSIVE_NORMAL_TAG),
         "apex.wood" | "apex.foliage" => Some(ACCENT_NORMAL_TAG),
         "apex.glow" => Some(GLOW_POOL_TAG),
+        "apex.shell" => Some(SHELL_NORMAL_TAG),
         _ => None,
     }
 }

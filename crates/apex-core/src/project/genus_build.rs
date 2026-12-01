@@ -550,6 +550,7 @@ pub(crate) fn genus_definition(
         ifc_entity: None,
         joinable: false,
         viewport_edit: false,
+        light: None,
         opening: None,
         default_species: None,
         genus: Some(genus),

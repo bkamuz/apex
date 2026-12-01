@@ -168,7 +168,8 @@ void main(){
   vWash = aWash;
   vNormal = normalize(uNormalMat * aNormal);
   // Normal-length tags (genus.rs): 2 glass, 3 ghost, 4 emissive head,
-  // 5 accent albedo, 6 glow pool. Ghosts and the pool share the glass pass.
+  // 5 accent albedo, 6 legacy glow pool, 7 primary shell (bark, steel).
+  // Ghosts and the pool share the glass pass. Tag 7 keeps the primary colour.
   float tag = length(aNormal);
   float glassPane = (tag > 1.5 && tag < 2.5) ? 1.0 : 0.0;
   vGhost = (tag > 2.5 && tag < 3.5) ? 1.0 : 0.0;

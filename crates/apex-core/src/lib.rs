@@ -46,9 +46,10 @@ mod viewport_crop;
 
 pub use annotation::{AnnotationLabel, PlanAnnotation};
 pub use component::{
-    evaluate_recipe, ComponentDefinition, ComponentSource, DefinitionError, FrameSource,
-    GeometryRecipe, HostCutSpec, MeshBuilder, ModuleId, PlacementOptions, ProfileId,
-    ProfileLibrary, ProfileSpec, ProfileType, RecipeContext, RecipeError,
+    evaluate_recipe, ComponentDefinition, ComponentSource, DefinitionError, EvaluatedLight,
+    FrameSource, GeometryRecipe, HostCutSpec, LightEmission, MeshBuilder, ModuleId,
+    PlacementOptions, ProfileId, ProfileLibrary, ProfileSpec, ProfileType, RecipeContext,
+    RecipeError,
 };
 pub use construction_line::{
     construction_line_param_specs, ConstructionLine, ConstructionLineError, ConstructionLineId,
