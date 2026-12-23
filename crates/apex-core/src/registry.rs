@@ -179,7 +179,9 @@ impl ComponentRegistry {
     /// Add or replace a type. Values are resolved against the genus's
     /// type-bound specs (missing keys take spec defaults, unknown keys fail).
     pub fn upsert_species(&mut self, mut species: Species) -> Result<(), RegistryError> {
-        self.genus_cache.get_mut().map(|c| c.clear()).ok();
+        // The genus cache key is the evaluated instance params. Species
+        // values are copied onto each instance before a build, so adding
+        // or replacing a species does not stale builds of other instances.
         if species.id.trim().is_empty() {
             return Err(RegistryError::Unknown("species id is empty".into()));
         }
