@@ -171,6 +171,18 @@ pub fn repeated_line(
         for pair in stops.windows(2) {
             add_rail(&mut mesh, &pair[0], &pair[1], post_s, half, panel_h);
         }
+        // The closing stop was dropped, so the last bay has to wrap back to
+        // the first stop. Both of those stops are already mitred corners.
+        if closed && stops.len() >= 2 {
+            add_rail(
+                &mut mesh,
+                &stops[stops.len() - 1],
+                &stops[0],
+                post_s,
+                half,
+                panel_h,
+            );
+        }
     }
     mesh
 }
@@ -1015,6 +1027,32 @@ mod tests {
         })
     }
 
+    /// True when a triangle covers the plan point. Panel vertices sit at the
+    /// bay ends, so a missing bay is invisible to a vertex probe in the middle.
+    fn plan_covers(mesh: &TriangleMesh, x: f64, z: f64) -> bool {
+        mesh.indices.chunks(3).any(|tri| {
+            let at = |i: u32| {
+                let o = i as usize * 3;
+                (
+                    f64::from(mesh.positions[o]),
+                    f64::from(mesh.positions[o + 2]),
+                )
+            };
+            let (ax, az) = at(tri[0]);
+            let (bx, bz) = at(tri[1]);
+            let (cx, cz) = at(tri[2]);
+            let sign = |px: f64, pz: f64, qx: f64, qz: f64, rx: f64, rz: f64| {
+                (px - rx) * (qz - rz) - (qx - rx) * (pz - rz)
+            };
+            let d1 = sign(x, z, ax, az, bx, bz);
+            let d2 = sign(x, z, bx, bz, cx, cz);
+            let d3 = sign(x, z, cx, cz, ax, az);
+            let neg = d1 < -1e-9 || d2 < -1e-9 || d3 < -1e-9;
+            let pos = d1 > 1e-9 || d2 > 1e-9 || d3 > 1e-9;
+            !(neg && pos)
+        })
+    }
+
     #[test]
     fn a_right_angle_panel_corner_is_mitred_without_a_post_stub() {
         let half = 0.02;
@@ -1062,6 +1100,10 @@ mod tests {
 
     #[test]
     fn a_closed_fence_mitres_the_corner_where_the_path_returns() {
+        let mut spec = fence_spec(None, None);
+        // Posts only on the vertices, so the closing bay is one panel and a
+        // missing wrap leaves its middle empty.
+        spec.spacing = 0.0;
         let mesh = repeated_line(
             &[
                 [0.0, 0.0, 0.0],
@@ -1071,7 +1113,7 @@ mod tests {
                 [0.0, 0.0, 0.0],
             ],
             &|_, _| None,
-            &fence_spec(None, None),
+            &spec,
         );
         let half = 0.02;
         assert!(
@@ -1085,6 +1127,45 @@ mod tests {
         assert!(
             !plan_hit(&mesh, -0.06, -0.06, 0.02),
             "closing corner still grows a square post"
+        );
+        assert!(plan_covers(&mesh, 0.0, 1.5), "closing bay panel is missing");
+        assert!(
+            plan_covers(&mesh, 0.0, 0.2),
+            "closing bay does not reach the mitred start"
+        );
+        assert!(
+            plan_covers(&mesh, 0.0, 2.8),
+            "closing bay does not reach the mitred far corner"
+        );
+        assert!(
+            !plan_hit(&mesh, half, 3.0, 1e-3),
+            "far end of the closing bay still ends square"
+        );
+    }
+
+    #[test]
+    fn a_posts_only_closed_fence_keeps_the_closing_bay_posts() {
+        let mut spec = fence_spec(None, None);
+        spec.panel_height = 0.0;
+        let mesh = repeated_line(
+            &[
+                [0.0, 0.0, 0.0],
+                [4.0, 0.0, 0.0],
+                [4.0, 0.0, 3.0],
+                [0.0, 0.0, 3.0],
+                [0.0, 0.0, 0.0],
+            ],
+            &|_, _| None,
+            &spec,
+        );
+        assert!(
+            plan_hit(&mesh, -0.06, -0.06, 0.02),
+            "posts-only closed corner lost its post"
+        );
+        // Closing span runs toward -Z, so this post corner sits toward the start.
+        assert!(
+            plan_hit(&mesh, -0.06, 0.94, 0.02),
+            "posts-only closing bay lost its post"
         );
     }
 
