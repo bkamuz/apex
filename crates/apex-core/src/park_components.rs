@@ -197,6 +197,44 @@ fn plan_loop(points: &[(String, String)]) -> Vec<[F; 4]> {
         .collect()
 }
 
+/// Axis-aligned plan rectangle, as a closed symbol.
+fn rect_plan(x0: &str, z0: &str, x1: &str, z1: &str) -> Vec<[F; 4]> {
+    plan_loop(&[
+        (x0.into(), z0.into()),
+        (x1.into(), z0.into()),
+        (x1.into(), z1.into()),
+        (x0.into(), z1.into()),
+    ])
+}
+
+/// Plan circle of `radius` about `(cx, cz)`.
+fn circle_plan(cx: &str, cz: &str, radius: &str, n: usize) -> Vec<[F; 4]> {
+    let pts: Vec<_> = (0..n)
+        .map(|i| {
+            let a = i as f64 * TAU / n as f64;
+            (
+                format!("({cx}) + ({radius}) * {:.6}", a.cos()),
+                format!("({cz}) + ({radius}) * {:.6}", a.sin()),
+            )
+        })
+        .collect();
+    plan_loop(&pts)
+}
+
+/// Plan reads the symbol, not the projected solid.
+fn plan_hidden(body: &mut [BodyItem]) {
+    for item in body {
+        item.plan = PlanRep::Hidden;
+    }
+}
+
+fn plan_symbol(body: &mut [BodyItem], id: &str, lines: Vec<[F; 4]>) {
+    body.iter_mut()
+        .find(|item| item.id == id)
+        .unwrap_or_else(|| panic!("plan symbol body {id}"))
+        .plan = PlanRep::Symbol { lines };
+}
+
 /// Round tube, 24 sides, smooth shading. `bend` fillets path corners.
 fn round_tube(
     id: &str,
@@ -555,6 +593,30 @@ pub(crate) fn bench() -> ComponentDefinition {
         "apex.wood",
         Some("bin > 0.5"),
     ));
+    // At park zoom the projected tubes read as a few ticks. The symbol
+    // draws the seat, and a backed bench adds the back bar behind it.
+    plan_hidden(&mut body);
+    plan_symbol(
+        &mut body,
+        "slat-0",
+        rect_plan("-(length / 2)", "-(depth / 2)", "length / 2", "depth / 2"),
+    );
+    plan_symbol(
+        &mut body,
+        "back-0",
+        rect_plan(
+            "-(length / 2 - 0.04)",
+            "-(depth / 2 + 0.07)",
+            "length / 2 - 0.04",
+            "-(depth / 2 - 0.01)",
+        ),
+    );
+    plan_symbol(
+        &mut body,
+        "table-top",
+        rect_plan("-(length / 2)", "-(depth / 2)", "length / 2", "depth / 2"),
+    );
+    plan_symbol(&mut body, "bin-body", circle_plan("0", "0", "0.22", 16));
     ComponentDefinition {
         opening: None,
         default_species: Some("apex.bench.with-back".into()),
@@ -907,220 +969,229 @@ fn light_emission() -> LightEmission {
 /// Luminaire. The head is the source: a pole lens under the arm, a bollard
 /// cap, or a path lens. Nothing is drawn on the ground.
 pub(crate) fn light() -> ComponentDefinition {
+    let refs = vec![
+        line_ref(
+            "head-axis",
+            ["0.58", "height * 0.94", "0"],
+            ["0.90", "height * 0.94", "0"],
+        ),
+        line_ref(
+            "lens-axis",
+            ["0.74", "height * 0.94 - 0.08", "0"],
+            ["0.74", "height * 0.94", "0"],
+        ),
+    ];
+    let mut body = vec![
+        turned(
+            "pole",
+            &[
+                "0",
+                "0",
+                "0.062",
+                "0",
+                "0.062",
+                "0.01",
+                "0.045",
+                "0.02",
+                "0.028",
+                "height * 0.72",
+                "0.022",
+                "height * 0.88",
+                "0.018",
+                "height * 0.905",
+                // The arm leaves here and covers the close, so the shaft
+                // does not finish as a spike beside the bend.
+                "0",
+                "height * 0.912",
+            ],
+            32,
+            "apex.shell",
+            Some(POLE),
+        ),
+        // A cane: out of the shaft, over the path, down into the head.
+        round_tube(
+            "arm",
+            "0.014",
+            &[
+                ["0", "height * 0.90", "0"],
+                ["0.20", "height * 0.98", "0"],
+                ["0.58", "height + 0.01", "0"],
+                ["0.84", "height * 0.94", "0"],
+            ],
+            Some("0.16"),
+            Some(POLE),
+        ),
+        // Lens-shaped housing spun about the arm's end. The arc's
+        // bulge is sagitta / (chord / 2) = 0.048 / 0.16.
+        solid(
+            "housing",
+            Shape::Revolve {
+                profile: vec![],
+                on: None,
+                segments: 32,
+                sketch: Some(vec![
+                    SketchItem::Line {
+                        a: ["0.58".into(), "0".into()],
+                        b: ["0.90".into(), "0".into()],
+                    },
+                    SketchItem::Arc {
+                        a: ["0.90".into(), "0".into()],
+                        b: ["0.58".into(), "0".into()],
+                        bulge: "0.3".into(),
+                    },
+                ]),
+                normal: Some(Axis::Y),
+                axis: Some("head-axis".into()),
+                angle: None,
+                smooth: true,
+            },
+            Some("apex.shell"),
+            Some(POLE),
+        ),
+        // Bright lens under the housing, spun about a vertical axis at
+        // the head. Local +x reaches over the path; the lens aims down.
+        revolve_about(
+            "head",
+            "lens-axis",
+            Axis::Z,
+            vec![
+                SketchItem::Line {
+                    a: ["0.74".into(), "height * 0.94 - 0.06".into()],
+                    b: ["0.786".into(), "height * 0.94 - 0.06".into()],
+                },
+                SketchItem::Line {
+                    a: ["0.786".into(), "height * 0.94 - 0.06".into()],
+                    b: ["0.786".into(), "height * 0.94 - 0.044".into()],
+                },
+                SketchItem::Line {
+                    a: ["0.786".into(), "height * 0.94 - 0.044".into()],
+                    b: ["0.74".into(), "height * 0.94 - 0.032".into()],
+                },
+                SketchItem::Line {
+                    a: ["0.74".into(), "height * 0.94 - 0.032".into()],
+                    b: ["0.74".into(), "height * 0.94 - 0.06".into()],
+                },
+            ],
+            28,
+            "apex.emissive",
+            Some(POLE),
+            true,
+        ),
+        turned(
+            "bollard",
+            &[
+                "0",
+                "0",
+                "0.09",
+                "0",
+                "0.09",
+                "0.012",
+                "0.055",
+                "0.045",
+                "0.046",
+                "height * 0.62",
+                "0.040",
+                "height * 0.74",
+                "0",
+                "height * 0.76",
+            ],
+            32,
+            "apex.shell",
+            Some("bollard > 0.5"),
+        ),
+        turned(
+            "bollard-cowl",
+            &[
+                "0",
+                "height * 0.70",
+                "0.078",
+                "height * 0.70",
+                "0.086",
+                "height * 0.80",
+                "0.070",
+                "height * 0.90",
+                "0.040",
+                "height * 0.95",
+                "0",
+                "height * 0.95",
+            ],
+            32,
+            "apex.shell",
+            Some("bollard > 0.5"),
+        ),
+        turned(
+            "bollard-head",
+            &[
+                "0",
+                "height * 0.90",
+                "0.048",
+                "height * 0.90",
+                "0.052",
+                "height * 0.95",
+                "0.028",
+                "height * 0.99",
+                "0",
+                "height",
+            ],
+            32,
+            "apex.emissive",
+            Some("bollard > 0.5"),
+        ),
+        turned(
+            "ground-body",
+            &[
+                "0",
+                "0",
+                "0.12",
+                "0",
+                "0.12",
+                "0.008",
+                "0.075",
+                "0.010",
+                "0.062",
+                "0.022",
+                "0.062",
+                "height * 0.45",
+                "0",
+                "height * 0.45",
+            ],
+            32,
+            "apex.shell",
+            Some("ground > 0.5"),
+        ),
+        turned(
+            "ground-lens",
+            &[
+                "0",
+                "height * 0.30",
+                "0.050",
+                "height * 0.30",
+                "0.054",
+                "height * 0.62",
+                "0.030",
+                "height * 0.90",
+                "0",
+                "height",
+            ],
+            32,
+            "apex.emissive",
+            Some("ground > 0.5"),
+        ),
+    ];
+    // Shaft, arm and lamp head, so a pole reads as a light rather than a dot.
+    plan_hidden(&mut body);
+    let mut pole = circle_plan("0", "0", "0.09", 12);
+    pole.push([f("0"), f("0"), f("0.58"), f("0")]);
+    pole.extend(rect_plan("0.58", "-0.10", "0.92", "0.10"));
+    plan_symbol(&mut body, "pole", pole);
+    plan_symbol(&mut body, "bollard", circle_plan("0", "0", "0.11", 12));
+    let mut ground = circle_plan("0", "0", "0.13", 12);
+    ground.extend(circle_plan("0", "0", "0.05", 10));
+    plan_symbol(&mut body, "ground-body", ground);
     ComponentDefinition {
         opening: None,
         default_species: Some("apex.light.pole".into()),
-        genus: Some(genus(
-            vec![
-                line_ref(
-                    "head-axis",
-                    ["0.58", "height * 0.94", "0"],
-                    ["0.90", "height * 0.94", "0"],
-                ),
-                line_ref(
-                    "lens-axis",
-                    ["0.74", "height * 0.94 - 0.08", "0"],
-                    ["0.74", "height * 0.94", "0"],
-                ),
-            ],
-            vec![
-                turned(
-                    "pole",
-                    &[
-                        "0",
-                        "0",
-                        "0.062",
-                        "0",
-                        "0.062",
-                        "0.01",
-                        "0.045",
-                        "0.02",
-                        "0.028",
-                        "height * 0.72",
-                        "0.022",
-                        "height * 0.88",
-                        "0.018",
-                        "height * 0.905",
-                        // The arm leaves here and covers the close, so the shaft
-                        // does not finish as a spike beside the bend.
-                        "0",
-                        "height * 0.912",
-                    ],
-                    32,
-                    "apex.shell",
-                    Some(POLE),
-                ),
-                // A cane: out of the shaft, over the path, down into the head.
-                round_tube(
-                    "arm",
-                    "0.014",
-                    &[
-                        ["0", "height * 0.90", "0"],
-                        ["0.20", "height * 0.98", "0"],
-                        ["0.58", "height + 0.01", "0"],
-                        ["0.84", "height * 0.94", "0"],
-                    ],
-                    Some("0.16"),
-                    Some(POLE),
-                ),
-                // Lens-shaped housing spun about the arm's end. The arc's
-                // bulge is sagitta / (chord / 2) = 0.048 / 0.16.
-                solid(
-                    "housing",
-                    Shape::Revolve {
-                        profile: vec![],
-                        on: None,
-                        segments: 32,
-                        sketch: Some(vec![
-                            SketchItem::Line {
-                                a: ["0.58".into(), "0".into()],
-                                b: ["0.90".into(), "0".into()],
-                            },
-                            SketchItem::Arc {
-                                a: ["0.90".into(), "0".into()],
-                                b: ["0.58".into(), "0".into()],
-                                bulge: "0.3".into(),
-                            },
-                        ]),
-                        normal: Some(Axis::Y),
-                        axis: Some("head-axis".into()),
-                        angle: None,
-                        smooth: true,
-                    },
-                    Some("apex.shell"),
-                    Some(POLE),
-                ),
-                // Bright lens under the housing, spun about a vertical axis at
-                // the head. Local +x reaches over the path; the lens aims down.
-                revolve_about(
-                    "head",
-                    "lens-axis",
-                    Axis::Z,
-                    vec![
-                        SketchItem::Line {
-                            a: ["0.74".into(), "height * 0.94 - 0.06".into()],
-                            b: ["0.786".into(), "height * 0.94 - 0.06".into()],
-                        },
-                        SketchItem::Line {
-                            a: ["0.786".into(), "height * 0.94 - 0.06".into()],
-                            b: ["0.786".into(), "height * 0.94 - 0.044".into()],
-                        },
-                        SketchItem::Line {
-                            a: ["0.786".into(), "height * 0.94 - 0.044".into()],
-                            b: ["0.74".into(), "height * 0.94 - 0.032".into()],
-                        },
-                        SketchItem::Line {
-                            a: ["0.74".into(), "height * 0.94 - 0.032".into()],
-                            b: ["0.74".into(), "height * 0.94 - 0.06".into()],
-                        },
-                    ],
-                    28,
-                    "apex.emissive",
-                    Some(POLE),
-                    true,
-                ),
-                turned(
-                    "bollard",
-                    &[
-                        "0",
-                        "0",
-                        "0.09",
-                        "0",
-                        "0.09",
-                        "0.012",
-                        "0.055",
-                        "0.045",
-                        "0.046",
-                        "height * 0.62",
-                        "0.040",
-                        "height * 0.74",
-                        "0",
-                        "height * 0.76",
-                    ],
-                    32,
-                    "apex.shell",
-                    Some("bollard > 0.5"),
-                ),
-                turned(
-                    "bollard-cowl",
-                    &[
-                        "0",
-                        "height * 0.70",
-                        "0.078",
-                        "height * 0.70",
-                        "0.086",
-                        "height * 0.80",
-                        "0.070",
-                        "height * 0.90",
-                        "0.040",
-                        "height * 0.95",
-                        "0",
-                        "height * 0.95",
-                    ],
-                    32,
-                    "apex.shell",
-                    Some("bollard > 0.5"),
-                ),
-                turned(
-                    "bollard-head",
-                    &[
-                        "0",
-                        "height * 0.90",
-                        "0.048",
-                        "height * 0.90",
-                        "0.052",
-                        "height * 0.95",
-                        "0.028",
-                        "height * 0.99",
-                        "0",
-                        "height",
-                    ],
-                    32,
-                    "apex.emissive",
-                    Some("bollard > 0.5"),
-                ),
-                turned(
-                    "ground-body",
-                    &[
-                        "0",
-                        "0",
-                        "0.12",
-                        "0",
-                        "0.12",
-                        "0.008",
-                        "0.075",
-                        "0.010",
-                        "0.062",
-                        "0.022",
-                        "0.062",
-                        "height * 0.45",
-                        "0",
-                        "height * 0.45",
-                    ],
-                    32,
-                    "apex.shell",
-                    Some("ground > 0.5"),
-                ),
-                turned(
-                    "ground-lens",
-                    &[
-                        "0",
-                        "height * 0.30",
-                        "0.050",
-                        "height * 0.30",
-                        "0.054",
-                        "height * 0.62",
-                        "0.030",
-                        "height * 0.90",
-                        "0",
-                        "height",
-                    ],
-                    32,
-                    "apex.emissive",
-                    Some("ground > 0.5"),
-                ),
-            ],
-        )),
+        genus: Some(genus(refs, body)),
         id: "apex.light".into(),
         display_name: "Light".into(),
         category: "lighting".into(),
@@ -1688,10 +1759,15 @@ mod tests {
         let groups = crate::plan_symbols_by_element(&project, None);
         let ids: Vec<_> = groups.iter().map(|(id, _)| *id).collect();
         assert!(ids.contains(&a) && ids.contains(&b), "{ids:?}");
-        assert!(!ids.contains(&bench), "a bench draws no plan symbol");
+        assert!(ids.contains(&bench), "a bench draws a plan symbol");
         for (id, points) in &groups {
+            assert!(points.len() % 2 == 0);
+            if *id == bench {
+                assert!(points.iter().all(|p| (p.x - 10.0).abs() < 1.2));
+                continue;
+            }
             let x = if *id == a { 0.0 } else { 20.0 };
-            assert!(points.len() > 60 && points.len() % 2 == 0);
+            assert!(points.len() > 60);
             assert!(
                 points.iter().all(|p| (p.x - x).abs() < 3.0),
                 "symbol stays on its tree"
@@ -1700,5 +1776,45 @@ mod tests {
         // Flat list is the same segments in the same order.
         let flat: Vec<_> = groups.into_iter().flat_map(|(_, p)| p).collect();
         assert_eq!(flat, crate::opening_plan_symbols(&project, None));
+    }
+
+    fn symbol_points(component: &str, species: &str) -> Vec<glam::Vec3> {
+        let mut project = Project::new();
+        project
+            .create_element(
+                component,
+                Placement::point(Vec3::ZERO),
+                ParamMap::new().with("species", ParamValue::Text(species.into())),
+            )
+            .expect(component);
+        crate::opening_plan_symbols(&project, None)
+    }
+
+    #[test]
+    fn bench_plan_shows_the_seat_and_a_backed_bench_shows_the_back() {
+        let seat = symbol_points("apex.bench", "apex.bench.backless");
+        assert!(seat.len() >= 8, "seat {}", seat.len());
+        let z_min = seat.iter().map(|p| p.z).fold(f32::MAX, f32::min);
+        let z_max = seat.iter().map(|p| p.z).fold(f32::MIN, f32::max);
+        assert!(z_max - z_min > 0.35, "seat depth {}", z_max - z_min);
+        assert!(z_min > -0.30, "backless seat stays on the bench {z_min}");
+
+        let backed = symbol_points("apex.bench", "apex.bench.with-back");
+        let back_z = backed.iter().map(|p| p.z).fold(f32::MAX, f32::min);
+        assert!(
+            back_z < z_min - 0.02,
+            "back sits behind the seat {back_z} vs {z_min}"
+        );
+    }
+
+    #[test]
+    fn pole_plan_shows_the_shaft_the_arm_and_the_lamp_head() {
+        let pts = symbol_points("apex.light", "apex.light.pole");
+        assert!(pts.iter().any(|p| p.x.abs() < 0.12 && p.z.abs() < 0.12));
+        let head = pts.iter().filter(|p| p.x > 0.55).count();
+        assert!(head >= 4, "lamp head points {head}");
+        assert!(pts
+            .iter()
+            .any(|p| (p.x - 0.58).abs() < 1e-3 && p.z.abs() < 1e-3));
     }
 }
