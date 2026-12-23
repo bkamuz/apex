@@ -31,7 +31,7 @@ use crate::genus::{
     OpeningRecipe, Species, SPECIES_PARAM,
 };
 use crate::genus_body::{
-    build_genus, check_nesting, BuildInput, GenusBuild, GenusDef, GenusEntry, GenusError,
+    build_genus, check_nesting, BodyKind, BuildInput, GenusBuild, GenusDef, GenusEntry, GenusError,
     GenusFrame, GenusPlacement, GenusSource, OpeningPartKind, MAX_NESTING, OPENING_FRAME_GENUS,
     OPENING_INFILL_GENUS,
 };
@@ -103,8 +103,10 @@ pub struct ComponentRegistry {
     /// Genus id that declared / last overrode each param default.
     param_origin: BTreeMap<ComponentId, BTreeMap<String, String>>,
     /// Genus builds by their full input (see [`Self::build_genus`]); an
-    /// unchanged opening is not rebuilt on every host rebuild. Cleared by
-    /// every registry change.
+    /// unchanged opening is not rebuilt on every host rebuild. Definition,
+    /// profile, and builder changes clear the cache. A species change does
+    /// not: instance params already hold copied species values, and a nested
+    /// species is part of the cache key.
     genus_cache: std::sync::Mutex<std::collections::HashMap<u64, GenusBuild>>,
 }
 
@@ -179,9 +181,11 @@ impl ComponentRegistry {
     /// Add or replace a type. Values are resolved against the genus's
     /// type-bound specs (missing keys take spec defaults, unknown keys fail).
     pub fn upsert_species(&mut self, mut species: Species) -> Result<(), RegistryError> {
-        // The genus cache key is the evaluated instance params. Species
-        // values are copied onto each instance before a build, so adding
-        // or replacing a species does not stale builds of other instances.
+        // Instance params already hold copied species values, so a top-level
+        // rebuild misses the old cache entry on its own. A nested body item
+        // names a species without copying those values onto the parent, so
+        // [`Self::build_genus`] hashes the nested species this genus depends
+        // on. Adding a species nothing nests leaves existing keys unchanged.
         if species.id.trim().is_empty() {
             return Err(RegistryError::Unknown("species id is empty".into()));
         }
@@ -655,6 +659,7 @@ impl ComponentRegistry {
             format!("{params:?}|{frame:?}").hash(&mut h);
             host_depth.to_bits().hash(&mut h);
             length.to_bits().hash(&mut h);
+            self.nested_species_fingerprint(component_id).hash(&mut h);
             h.finish()
         };
         if let Some(hit) = self
@@ -682,6 +687,54 @@ impl ComponentRegistry {
             cache.insert(key, built.clone());
         }
         Ok(built)
+    }
+
+    /// Species named by nested body items of `component_id`, including
+    /// species named further down the nest. Parent params do not hold these
+    /// values, so the build cache has to key on them.
+    fn nested_species_fingerprint(&self, component_id: &str) -> String {
+        let mut out = String::new();
+        for id in self.nested_species_ids(component_id) {
+            out.push_str(&id);
+            out.push('=');
+            match self.species.get(&id) {
+                Some(species) => out.push_str(&format!("{:?}", species.values)),
+                None => out.push_str("<missing>"),
+            }
+            out.push(';');
+        }
+        out
+    }
+
+    /// Species ids named by nested body items of `component_id`, including
+    /// species named further down the nest.
+    pub fn nested_species_ids(&self, component_id: &str) -> std::collections::BTreeSet<String> {
+        let mut named = std::collections::BTreeSet::new();
+        let mut stack = vec![component_id.to_string()];
+        let mut seen = std::collections::BTreeSet::new();
+        while let Some(id) = stack.pop() {
+            if !seen.insert(id.clone()) || seen.len() > MAX_NESTING + 1 {
+                continue;
+            }
+            let Some(genus) = self.get(&id).and_then(|d| d.genus.as_ref()) else {
+                continue;
+            };
+            for item in &genus.body {
+                let BodyKind::Nested {
+                    genus: child,
+                    species,
+                    ..
+                } = &item.kind
+                else {
+                    continue;
+                };
+                if let Some(species) = species {
+                    named.insert(species.clone());
+                }
+                stack.push(child.clone());
+            }
+        }
+        named
     }
 
     /// Whether any element of this genus can cut neighbours.
