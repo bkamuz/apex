@@ -6,11 +6,12 @@
 //! samples terrain: the caller passes the seated centreline and, for posts,
 //! the ground height under each post.
 //!
-//! A corner — a turn in the polyline, or an end whose neighbour is described
-//! by [`JoinEnd`] — cuts the section on the angle bisector. The cut is the
-//! meeting angle, so a right angle is 45° and any other angle follows the
-//! two runs. Free ends stay square. A repeated corner does not grow a second
-//! square post: that cap is the butt stub.
+//! A corner — a turn in the polyline, the station where a closed path returns
+//! to its first point, or an end whose neighbour is described by [`JoinEnd`] —
+//! cuts the section on the angle bisector. The cut is the meeting angle, so a
+//! right angle is 45° and any other angle follows the two runs. Free ends stay
+//! square. A repeated corner does not grow a second square post: that cap is
+//! the butt stub. A posts-only run (`panel_height` at zero) keeps the post.
 
 use crate::mesh::TriangleMesh;
 
@@ -63,9 +64,10 @@ pub const JOINT_GAP: f64 = 0.02;
 /// Posts at every vertex and at `spacing` along each span, panels between them.
 ///
 /// `ground(x, z)` is the terrain under a post. `None` leaves the post sitting
-/// on the seated line (still embedded by `embed`). A corner (polyline turn or
-/// [`RepeatedLine::join_start`] / [`RepeatedLine::join_end`]) mitres the panels
-/// and does not place a post, so the joint is the cut rather than a square cap.
+/// on the seated line (still embedded by `embed`). A corner (polyline turn,
+/// the close of a loop, or [`RepeatedLine::join_start`] / [`RepeatedLine::join_end`])
+/// mitres the panels and does not place a post, so the joint is the cut rather
+/// than a square cap. With no panel, the corner keeps its post.
 pub fn repeated_line(
     points: &[[f64; 3]],
     ground: &impl Fn(f64, f64) -> Option<f64>,
@@ -82,6 +84,7 @@ pub fn repeated_line(
     let panel_t = spec.panel_thickness.max(0.005);
     let half = panel_t * 0.5;
     let embed = spec.embed.max(0.0);
+    let mitre = panel_h > 1e-4;
     let mut stops: Vec<Stop> = Vec::new();
     for (si, seg) in points.windows(2).enumerate() {
         let tangent = segment_tangent(seg[0], seg[1]);
@@ -95,11 +98,13 @@ pub fn repeated_line(
         }
         for (j, p) in pts.into_iter().enumerate() {
             if j == 0 && si > 0 {
-                if let Some(prev) = stops.last_mut() {
-                    let into_prev = scale2(prev.tangent, -1.0);
-                    if let Some(kind) = corner_kind(p, into_prev, half, tangent, half) {
-                        prev.kind = kind;
-                        prev.p = p;
+                if mitre {
+                    if let Some(prev) = stops.last_mut() {
+                        let into_prev = scale2(prev.tangent, -1.0);
+                        if let Some(kind) = corner_kind(p, into_prev, half, tangent, half) {
+                            prev.kind = kind;
+                            prev.p = p;
+                        }
                     }
                 }
                 continue;
@@ -114,21 +119,38 @@ pub fn repeated_line(
             });
         }
     }
-    if let Some(join) = spec.join_start {
-        if stops.len() >= 2 {
+    let closed = stops.len() >= 3 && plan_len(stops[0].p, stops[stops.len() - 1].p) < 1e-3;
+    if closed {
+        stops.pop();
+        if mitre && stops.len() >= 2 {
             let into = segment_tangent(stops[0].p, stops[1].p);
-            if let Some(kind) = corner_kind(stops[0].p, into, half, join.away, join.half_width) {
+            let away = segment_tangent(stops[0].p, stops[stops.len() - 1].p);
+            if let Some(kind) = corner_kind(stops[0].p, into, half, away, half) {
                 stops[0].kind = kind;
             }
         }
-    }
-    if let Some(join) = spec.join_end {
-        if stops.len() >= 2 {
-            let n = stops.len();
-            let into = segment_tangent(stops[n - 1].p, stops[n - 2].p);
-            if let Some(kind) = corner_kind(stops[n - 1].p, into, half, join.away, join.half_width)
-            {
-                stops[n - 1].kind = kind;
+    } else {
+        if mitre {
+            if let Some(join) = spec.join_start {
+                if stops.len() >= 2 {
+                    let into = segment_tangent(stops[0].p, stops[1].p);
+                    if let Some(kind) =
+                        corner_kind(stops[0].p, into, half, join.away, join.half_width)
+                    {
+                        stops[0].kind = kind;
+                    }
+                }
+            }
+            if let Some(join) = spec.join_end {
+                if stops.len() >= 2 {
+                    let n = stops.len();
+                    let into = segment_tangent(stops[n - 1].p, stops[n - 2].p);
+                    if let Some(kind) =
+                        corner_kind(stops[n - 1].p, into, half, join.away, join.half_width)
+                    {
+                        stops[n - 1].kind = kind;
+                    }
+                }
             }
         }
     }
@@ -271,7 +293,8 @@ fn stones_meet(prev: (usize, f64, f64, f64), next: (usize, f64, f64, f64)) -> bo
 /// Vertical rectangular prism along the seated centreline, mitred in plan.
 ///
 /// `ends` mitres the free ends against a neighbour. Interior turns are always
-/// mitred. A `None` end stays a square cap.
+/// mitred, including the station where a closed path returns to its first
+/// point. A `None` end stays a square cap.
 pub fn profile_line(
     points: &[[f64; 3]],
     spec: &LineProfile,
@@ -631,9 +654,21 @@ struct RailPoint {
 
 fn rails(points: &[[f64; 3]], half: f64, ends: [Option<JoinEnd>; 2]) -> Vec<RailPoint> {
     let n = points.len();
+    let closed = n >= 4 && plan_len(points[0], points[n - 1]) < 1e-4;
     (0..n)
         .map(|i| {
             let c = points[i];
+            if closed && (i == 0 || i + 1 == n) {
+                let prev = segment_tangent(points[n - 2], points[n - 1]);
+                let next = segment_tangent(points[0], points[1]);
+                let nrm = miter_left(Some(prev), Some(next));
+                let left = [c[0] + nrm[0] * half, c[1], c[2] + nrm[1] * half];
+                let right = [c[0] - nrm[0] * half, c[1], c[2] - nrm[1] * half];
+                return RailPoint {
+                    section: [left, right],
+                    open: true,
+                };
+            }
             if i == 0 {
                 if let Some(peer) = ends[0] {
                     let travel = segment_tangent(points[0], points[1]);
@@ -1023,6 +1058,104 @@ mod tests {
         assert!(plan_hit(&mesh, 4.0 + half, -half, 1.5e-3));
         assert!(plan_hit(&mesh, 4.0 - half, half, 1.5e-3));
         assert!(!plan_hit(&mesh, 4.0 + 0.06, -0.06, 0.02));
+    }
+
+    #[test]
+    fn a_closed_fence_mitres_the_corner_where_the_path_returns() {
+        let mesh = repeated_line(
+            &[
+                [0.0, 0.0, 0.0],
+                [4.0, 0.0, 0.0],
+                [4.0, 0.0, 3.0],
+                [0.0, 0.0, 3.0],
+                [0.0, 0.0, 0.0],
+            ],
+            &|_, _| None,
+            &fence_spec(None, None),
+        );
+        let half = 0.02;
+        assert!(
+            plan_hit(&mesh, -half, -half, 1e-3),
+            "closing corner outer mitre missing"
+        );
+        assert!(
+            plan_hit(&mesh, half, half, 1e-3),
+            "closing corner inner mitre missing"
+        );
+        assert!(
+            !plan_hit(&mesh, -0.06, -0.06, 0.02),
+            "closing corner still grows a square post"
+        );
+    }
+
+    #[test]
+    fn a_posts_only_corner_keeps_its_post() {
+        let mut spec = fence_spec(None, None);
+        spec.panel_height = 0.0;
+        let mesh = repeated_line(
+            &[[0.0, 0.0, 0.0], [4.0, 0.0, 0.0], [4.0, 0.0, 3.0]],
+            &|_, _| None,
+            &spec,
+        );
+        // Post vertices sit on the square corners, not at the centre.
+        assert!(
+            plan_hit(&mesh, 4.06, -0.06, 0.02),
+            "posts-only turn lost the corner post"
+        );
+        let join = JoinEnd {
+            away: [0.0, 1.0],
+            half_width: 0.02,
+        };
+        let joined = repeated_line(
+            &[[0.0, 0.0, 0.0], [4.0, 0.0, 0.0]],
+            &|_, _| None,
+            &fence_spec_with_panel(0.0, Some(join), None),
+        );
+        assert!(
+            plan_hit(&joined, -0.06, -0.06, 0.02),
+            "posts-only joined end lost the corner post"
+        );
+    }
+
+    #[test]
+    fn a_closed_profile_mitres_the_corner_where_the_path_returns() {
+        let half = 0.1;
+        let mesh = profile_line(
+            &[
+                [0.0, 0.0, 0.0],
+                [4.0, 0.0, 0.0],
+                [4.0, 0.0, 3.0],
+                [0.0, 0.0, 3.0],
+                [0.0, 0.0, 0.0],
+            ],
+            &LineProfile {
+                width: half * 2.0,
+                height: 0.15,
+            },
+            [None, None],
+        );
+        assert!(
+            plan_hit(&mesh, -half, -half, 1e-3),
+            "closed profile outer mitre missing"
+        );
+        assert!(
+            plan_hit(&mesh, half, half, 1e-3),
+            "closed profile inner mitre missing"
+        );
+        assert!(
+            !plan_hit(&mesh, 0.0, -half, 1e-3),
+            "closed profile still ends square on the centreline"
+        );
+    }
+
+    fn fence_spec_with_panel(
+        panel_height: f64,
+        join_start: Option<JoinEnd>,
+        join_end: Option<JoinEnd>,
+    ) -> RepeatedLine {
+        let mut spec = fence_spec(join_start, join_end);
+        spec.panel_height = panel_height;
+        spec
     }
 
     #[test]
