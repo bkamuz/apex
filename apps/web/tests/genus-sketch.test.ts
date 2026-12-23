@@ -152,6 +152,15 @@ test('a rounded rectangle eases the corners and stays closed', () => {
   const sharp = sketchLoops([{ kind: 'round_rect', a: [0, 0], b: [1, 0.6], radius: 0 }], {});
   assert.ok(sharp.ok && sharp.loops[0].length === 4);
   assert.equal(roundRectPoints([0, 0], [1, 0.6], 0).length, 4);
+  const stadium = roundRectPoints([0, 0], [1, 0.4], 0.2);
+  for (let i = 1; i < stadium.length; i++) {
+    const a = stadium[i - 1]!;
+    const b = stadium[i]!;
+    assert.ok(Math.hypot(a[0] - b[0], a[1] - b[1]) > 1e-6);
+  }
+  const first = stadium[0]!;
+  const last = stadium[stadium.length - 1]!;
+  assert.ok(Math.hypot(first[0] - last[0], first[1] - last[1]) > 1e-6);
 });
 
 test('new sketches shade smooth, and a revolution starts at 32 segments', () => {

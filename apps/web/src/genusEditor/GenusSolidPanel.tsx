@@ -243,14 +243,14 @@ export function GenusSolidForm(props: {
                 className="genus-cell-input"
                 type="number"
                 min={3}
-                max={128}
+                max={256}
                 step={1}
                 data-testid="genus-solid-segments"
                 aria-label={t('genusEditor.solid.segments')}
                 value={item.segments ?? 24}
                 onChange={(e) => {
                   const n = Math.round(Number(e.target.value));
-                  if (Number.isFinite(n)) set({ segments: Math.min(128, Math.max(3, n)) });
+                  if (Number.isFinite(n)) set({ segments: Math.min(256, Math.max(3, n)) });
                 }}
               />
             </span>

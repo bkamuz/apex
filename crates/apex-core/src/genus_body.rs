@@ -2045,7 +2045,8 @@ fn shape_mesh(
 
 /// Replace sharp corners of a polyline with arcs of radius `radius`.
 /// The radius shrinks so neighbouring fillets do not meet. A turn under
-/// about 2° is left sharp.
+/// about 2° is left sharp. A closed path that repeats its first point
+/// fillets that seam as well; an open path keeps its two ends sharp.
 pub fn fillet_polyline(pts: &[[f64; 3]], radius: f64) -> Vec<[f64; 3]> {
     let n = pts.len();
     if n < 3 || radius <= 1e-6 {
@@ -2071,11 +2072,30 @@ pub fn fillet_polyline(pts: &[[f64; 3]], radius: f64) -> Vec<[f64; 3]> {
             scale(a, 1.0 / l)
         }
     };
-    let mut out = vec![pts[0]];
-    for i in 1..n - 1 {
+    // A closed path repeats its first point. Every corner, including the
+    // seam, is filleted; an open path keeps its two ends sharp.
+    let closed = n >= 4 && len(sub(pts[0], pts[n - 1])) < 1e-8;
+    let count = if closed { n - 1 } else { n };
+    let mut out = Vec::new();
+    if !closed {
+        out.push(pts[0]);
+    }
+    let first = if closed { 0 } else { 1 };
+    let last = if closed { count } else { n - 1 };
+    for i in first..last {
         let b = pts[i];
-        let va = sub(pts[i - 1], b);
-        let vc = sub(pts[i + 1], b);
+        let prev = if closed {
+            pts[(i + count - 1) % count]
+        } else {
+            pts[i - 1]
+        };
+        let next = if closed {
+            pts[(i + 1) % count]
+        } else {
+            pts[i + 1]
+        };
+        let va = sub(prev, b);
+        let vc = sub(next, b);
         let (la, lc) = (len(va), len(vc));
         if la < 1e-8 || lc < 1e-8 {
             out.push(b);
@@ -2129,13 +2149,20 @@ pub fn fillet_polyline(pts: &[[f64; 3]], radius: f64) -> Vec<[f64; 3]> {
         }
         out.push(t2);
     }
-    out.push(pts[n - 1]);
+    if closed {
+        if let Some(start) = out.first().copied() {
+            out.push(start);
+        }
+    } else {
+        out.push(pts[n - 1]);
+    }
     out
 }
 
-/// Average vertex normals across faces that meet more gently than about 28°,
-/// and keep an edge only on a crease or a boundary. Flat faces stay flat;
-/// a tessellated cylinder or fillet shades as one surface.
+/// Average normals across faces that meet more gently than about 28°, and
+/// keep an edge only on a crease or a boundary. Faces join transitively, so
+/// a curved fan stays one smooth group even when it wraps past 28° from any
+/// one face. Flat faces and sharp rims stay sharp.
 fn smooth_shading(mesh: &mut TriangleMesh) {
     let nvert = mesh.vertex_count();
     let ntri = mesh.triangle_count();
@@ -2187,40 +2214,43 @@ fn smooth_shading(mesh: &mut TriangleMesh) {
         groups[w as usize].push(i as u32);
     }
     let mut out_n = vec![[0.0_f32; 3]; nvert];
+    fn find(parent: &mut [usize], mut i: usize) -> usize {
+        while parent[i] != i {
+            parent[i] = parent[parent[i]];
+            i = parent[i];
+        }
+        i
+    }
     for group in &groups {
-        let mut used = vec![false; group.len()];
+        let mut parent: Vec<usize> = (0..group.len()).collect();
         for i in 0..group.len() {
-            if used[i] {
+            let ni = face_n[group[i] as usize / 3];
+            if ni.length_squared() == 0.0 {
                 continue;
             }
-            let seed = face_n[group[i] as usize / 3];
-            let mut cluster = vec![i];
-            used[i] = true;
-            if seed.length_squared() > 0.0 {
-                for j in (i + 1)..group.len() {
-                    if used[j] {
-                        continue;
-                    }
-                    let n = face_n[group[j] as usize / 3];
-                    if seed.dot(n) >= crease {
-                        used[j] = true;
-                        cluster.push(j);
+            for j in (i + 1)..group.len() {
+                let nj = face_n[group[j] as usize / 3];
+                if ni.dot(nj) >= crease {
+                    let (a, b) = (find(&mut parent, i), find(&mut parent, j));
+                    if a != b {
+                        parent[b] = a;
                     }
                 }
             }
-            let mut acc = Vec3::ZERO;
-            for &k in &cluster {
-                acc += face_n[group[k] as usize / 3];
-            }
-            let avg = acc.normalize_or_zero();
-            let n = if avg.length_squared() > 0.0 {
-                avg
+        }
+        let mut acc = vec![Vec3::ZERO; group.len()];
+        for i in 0..group.len() {
+            acc[find(&mut parent, i)] += face_n[group[i] as usize / 3];
+        }
+        for i in 0..group.len() {
+            let root = find(&mut parent, i);
+            let avg = acc[root].normalize_or_zero();
+            let own = face_n[group[i] as usize / 3];
+            out_n[group[i] as usize] = if avg.length_squared() > 0.0 {
+                avg.to_array()
             } else {
-                seed
+                own.to_array()
             };
-            for &k in &cluster {
-                out_n[group[k] as usize] = n.to_array();
-            }
         }
     }
     mesh.normals.clear();
@@ -2641,6 +2671,79 @@ mod tests {
         assert!((n(0).length() - 5.0).abs() < 1e-3);
         // Across the 90° step the first face keeps its own side.
         assert!(n(2).normalize().dot(side) < 0.5, "{:?}", n(2));
+    }
+
+    #[test]
+    fn a_closed_path_fillets_the_seam_too() {
+        let path = fillet_polyline(
+            &[
+                [0.0, 0.0, 0.0],
+                [1.0, 0.0, 0.0],
+                [1.0, 0.0, 1.0],
+                [0.0, 0.0, 1.0],
+                [0.0, 0.0, 0.0],
+            ],
+            0.2,
+        );
+        let corners = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
+        assert!(
+            path.iter().all(|p| corners
+                .iter()
+                .all(|c| (p[0] - c[0]).hypot(p[2] - c[1]) > 0.05)),
+            "a sharp corner survived {path:?}"
+        );
+        let (a, b) = (path[0], path[path.len() - 1]);
+        assert!((a[0] - b[0]).hypot(a[2] - b[2]) < 1e-8, "path stays closed");
+    }
+
+    #[test]
+    fn a_smooth_tip_does_not_split_the_fan() {
+        let shape = Shape::Revolve {
+            profile: vec![
+                [F::c(0.0), F::c(0.0)],
+                [F::c(0.4), F::c(0.0)],
+                [F::c(0.0), F::c(0.6)],
+            ],
+            on: None,
+            segments: 16,
+            sketch: None,
+            normal: None,
+            axis: None,
+            angle: None,
+            smooth: true,
+        };
+        let frame = GenusFrame::from_yaw(Vec3::ZERO, 0.0);
+        let (mesh, _) = shape_mesh(
+            &shape,
+            &ParamMap::new(),
+            &frame,
+            &|_| Ok([0.0; 3]),
+            &|_| Err(GenusError::Other("no ref".into())),
+            &|_| Err(GenusError::Other("no line".into())),
+        )
+        .expect("cone");
+        let n_of = |i: u32| {
+            let i = i as usize * 3;
+            Vec3::new(mesh.normals[i], mesh.normals[i + 1], mesh.normals[i + 2])
+        };
+        // Every corner at the tip belongs to one smooth fan, so they share
+        // one normal. A seed cluster leaves a seam where the fan wraps past 28°.
+        let mut tip = Vec::new();
+        for i in 0..mesh.vertex_count() {
+            let y = mesh.positions[i * 3 + 1];
+            let r = mesh.positions[i * 3].hypot(mesh.positions[i * 3 + 2]);
+            if y > 0.59 && r < 0.02 {
+                tip.push(n_of(i as u32));
+            }
+        }
+        assert!(tip.len() >= 8, "tip corners {}", tip.len());
+        let mut worst = 1.0_f32;
+        for (i, a) in tip.iter().enumerate() {
+            for b in tip.iter().skip(i + 1) {
+                worst = worst.min(a.dot(*b));
+            }
+        }
+        assert!(worst > 0.95, "tip normals split, worst dot {worst}");
     }
 
     #[test]

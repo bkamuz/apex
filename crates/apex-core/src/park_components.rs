@@ -399,7 +399,9 @@ pub(crate) fn bench() -> ComponentDefinition {
     let sx = "length / 2 - 0.07";
     let front_z = "depth / 2 - 0.05";
     let rear_z = "-depth / 2 + 0.02";
-    let knee = "height - 0.055";
+    // Bearer centreline. The tube radius is 0.016, so its top meets the
+    // underside of the seat slats at `height - 0.026`.
+    let knee = "height - 0.042";
     for (side, x) in [("l", format!("-({sx})")), ("r", format!("({sx})"))] {
         let x = x.as_str();
         body.push(round_tube(
@@ -1357,7 +1359,23 @@ mod tests {
         y
     }
 
-    /// Largest gap between wood-triangle centroids across the seat.
+    /// Gap between the bearer top and the underside of the seat slats.
+    fn seat_contact(mesh: &apex_geometry::TriangleMesh) -> f32 {
+        let mut bearer_top = f32::MIN;
+        let mut slat_bottom = f32::MAX;
+        for (i, n) in mesh.normals.chunks(3).enumerate() {
+            let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+            let y = mesh.positions[i * 3 + 1];
+            if (len - 7.0).abs() < 0.3 && (0.30..0.44).contains(&y) {
+                bearer_top = bearer_top.max(y);
+            }
+            if (len - 5.0).abs() < 0.3 && (0.40..0.46).contains(&y) {
+                slat_bottom = slat_bottom.min(y);
+            }
+        }
+        slat_bottom - bearer_top
+    }
+
     fn seat_gap(mesh: &apex_geometry::TriangleMesh) -> (usize, f32) {
         let mut zs = Vec::new();
         for tri in mesh.indices.chunks(3) {
@@ -1436,6 +1454,11 @@ mod tests {
         let (seat_n, gap) = seat_gap(&bench);
         assert!(seat_n > 8, "seat triangles {seat_n}");
         assert!(gap < 0.04, "missing seat slat, gap {gap}");
+        let contact = seat_contact(&bench);
+        assert!(
+            contact < 0.003,
+            "seat slats float {contact} m above the bearer"
+        );
 
         let backless = place(
             "apex.bench",

@@ -185,8 +185,25 @@ pub fn round_rect_points(a: [f64; 2], b: [f64; 2], radius: f64) -> Vec<[f64; 2]>
         let n = ((sweep / step).ceil() as usize).max(1);
         for i in 0..=n {
             let t = a0 + sweep * i as f64 / n as f64;
-            pts.push([c[0] + r * t.cos(), c[1] + r * t.sin()]);
+            let p = [c[0] + r * t.cos(), c[1] + r * t.sin()];
+            // At the maximum radius the straight sides vanish, and the next
+            // arc starts on the point the previous arc just emitted.
+            if pts
+                .last()
+                .is_some_and(|q: &[f64; 2]| (q[0] - p[0]).hypot(q[1] - p[1]) < TOL)
+            {
+                continue;
+            }
+            pts.push(p);
         }
+    }
+    if pts.len() > 1
+        && pts
+            .first()
+            .zip(pts.last())
+            .is_some_and(|(a, b)| (a[0] - b[0]).hypot(a[1] - b[1]) < TOL)
+    {
+        pts.pop();
     }
     pts
 }
@@ -368,5 +385,15 @@ mod tests {
             .any(|p| (p[0]).abs() < 1e-6 && (p[1] - 0.1).abs() < 1e-6));
         let sharp = round_rect_points([0.0, 0.0], [1.0, 0.4], 0.0);
         assert_eq!(sharp.len(), 4);
+        // Maximum radius: a stadium. No repeated tangent point, and the
+        // loop does not repeat its first point.
+        let stadium = round_rect_points([0.0, 0.0], [1.0, 0.4], 0.2);
+        assert!(stadium.len() > 8, "{}", stadium.len());
+        for pair in stadium.windows(2) {
+            let d = (pair[0][0] - pair[1][0]).hypot(pair[0][1] - pair[1][1]);
+            assert!(d > 1e-6, "zero-length edge {pair:?}");
+        }
+        let (a, b) = (stadium[0], stadium[stadium.len() - 1]);
+        assert!((a[0] - b[0]).hypot(a[1] - b[1]) > 1e-6);
     }
 }

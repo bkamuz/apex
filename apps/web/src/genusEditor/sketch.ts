@@ -133,8 +133,16 @@ export function roundRectPoints(a: P2, b: P2, radius: number): P2[] {
     const n = Math.max(1, Math.ceil(sweep / step));
     for (let i = 0; i <= n; i++) {
       const t = a0 + (sweep * i) / n;
-      pts.push([c[0] + r * Math.cos(t), c[1] + r * Math.sin(t)]);
+      const p: P2 = [c[0] + r * Math.cos(t), c[1] + r * Math.sin(t)];
+      const prev = pts[pts.length - 1];
+      if (prev && Math.hypot(prev[0] - p[0], prev[1] - p[1]) < TOL) continue;
+      pts.push(p);
     }
+  }
+  const first = pts[0];
+  const last = pts[pts.length - 1];
+  if (first && last && pts.length > 1 && Math.hypot(first[0] - last[0], first[1] - last[1]) < TOL) {
+    pts.pop();
   }
   return pts;
 }
