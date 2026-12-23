@@ -502,6 +502,98 @@ fn front_sketched_cut_reaches_layered_host_and_neighbour_walls() {
     assert!((volume(&p, &slab) - vs).abs() < 1e-6);
 }
 
+fn define_block(p: &mut Project) {
+    exec(
+        p,
+        json!({"op": "define_genus", "id": "user.block", "name": "Block", "category": "furniture",
+            "params": [{"id": "size", "default": 0.2, "species": true}],
+            "body": [{"id": "solid", "item": "solid", "shape": "box",
+                "min": [0, 0, 0], "max": ["size", "size", "size"]}]}),
+    );
+}
+
+#[test]
+fn replacing_a_nested_species_rebuilds_the_parent() {
+    let mut p = Project::new();
+    define_block(&mut p);
+    exec(
+        &mut p,
+        json!({"op": "create_species", "genus": "user.block", "id": "user.block.small",
+            "name": "Small", "params": {"size": 0.2}}),
+    );
+    exec(
+        &mut p,
+        json!({"op": "define_genus", "id": "user.stand", "name": "Stand", "category": "furniture",
+            "body": [{"id": "block", "item": "nested", "genus": "user.block",
+                "species": "user.block.small"}]}),
+    );
+    let stand = id(&exec(
+        &mut p,
+        json!({"op": "create_element", "component": "user.stand", "points": [[0, 0, 0]]}),
+    ));
+    let before = volume(&p, &stand);
+    assert!((before - 0.008).abs() < 1e-4, "small volume {before}");
+
+    // A species nothing nests must leave the parent build alone.
+    exec(
+        &mut p,
+        json!({"op": "create_species", "genus": "user.block", "id": "user.block.spare",
+            "name": "Spare", "params": {"size": 0.9}}),
+    );
+    let unchanged = volume(&p, &stand);
+    assert!(
+        (unchanged - before).abs() < 1e-6,
+        "spare species changed the parent: {before} -> {unchanged}"
+    );
+
+    exec(
+        &mut p,
+        json!({"op": "update_species", "id": "user.block.small", "params": {"size": 0.8}}),
+    );
+    let after = volume(&p, &stand);
+    assert!(
+        (after - 0.512).abs() < 1e-3,
+        "parent still has the old nested species: {before} -> {after}"
+    );
+}
+
+#[test]
+fn replacing_a_species_nested_two_levels_down_rebuilds_the_parent() {
+    let mut p = Project::new();
+    define_block(&mut p);
+    exec(
+        &mut p,
+        json!({"op": "create_species", "genus": "user.block", "id": "user.block.small",
+            "name": "Small", "params": {"size": 0.25}}),
+    );
+    exec(
+        &mut p,
+        json!({"op": "define_genus", "id": "user.stand", "name": "Stand", "category": "furniture",
+            "body": [{"id": "block", "item": "nested", "genus": "user.block",
+                "species": "user.block.small"}]}),
+    );
+    exec(
+        &mut p,
+        json!({"op": "define_genus", "id": "user.pair", "name": "Pair", "category": "furniture",
+            "body": [{"id": "stand", "item": "nested", "genus": "user.stand"}]}),
+    );
+    let pair = id(&exec(
+        &mut p,
+        json!({"op": "create_element", "component": "user.pair", "points": [[0, 0, 0]]}),
+    ));
+    let before = volume(&p, &pair);
+    assert!((before - 0.015625).abs() < 1e-4, "nested volume {before}");
+    exec(
+        &mut p,
+        json!({"op": "update_species", "id": "user.block.small", "params": {"size": 0.6}}),
+    );
+    let after = volume(&p, &pair);
+    assert!(
+        (after - 0.216).abs() < 1e-3,
+        "transitive nest kept the old species: {before} -> {after}"
+    );
+}
+
 #[test]
 fn round_front_cut_steps_closely_in_a_layered_wall() {
     let mut p = Project::new();

@@ -3041,7 +3041,21 @@ impl Project {
         &mut self,
         type_id: &str,
     ) -> Result<Vec<ElementId>, RegistryError> {
-        let ids = self.species_instances(type_id);
+        let mut ids = self.species_instances(type_id);
+        // A parent that nests this species does not carry the species id on
+        // the instance, so its stored mesh stays stale unless it is rebuilt.
+        let nested: Vec<ElementId> = self
+            .document
+            .elements()
+            .filter(|e| {
+                self.registry
+                    .nested_species_ids(&e.component_id)
+                    .contains(type_id)
+            })
+            .map(|e| e.id)
+            .filter(|id| !ids.contains(id))
+            .collect();
+        ids.extend(nested);
         for id in &ids {
             self.update_element(*id, None, None, false)?;
         }

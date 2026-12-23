@@ -83,6 +83,8 @@ export type GenusSketchItemDto =
   /** `bulge` = tan(sweep / 4), positive counter-clockwise. */
   | { kind: 'arc'; a: GenusVec2; b: GenusVec2; bulge: GenusFormula }
   | { kind: 'rect'; a: GenusVec2; b: GenusVec2 }
+  /** Opposite corners `a`, `b`; `radius` 0 is a sharp rectangle. */
+  | { kind: 'round_rect'; a: GenusVec2; b: GenusVec2; radius: GenusFormula }
   | { kind: 'circle'; c: GenusVec2; r: GenusFormula };
 
 /** Mirrors `Shape` in apex-core. */
@@ -96,6 +98,8 @@ export type GenusShapeDto =
       /** Drawn outline (replaces `loops`). */
       sketch?: GenusSketchItemDto[];
       depth: [GenusFormula, GenusFormula];
+      /** Curved faces shade as one surface. Sharp corners stay crisp. */
+      smooth?: boolean;
     }
   | {
       shape: 'revolve';
@@ -109,6 +113,8 @@ export type GenusShapeDto =
       axis?: string;
       /** Degrees; default 360. */
       angle?: GenusFormula;
+      /** Curved faces shade as one surface. The silhouette still needs `segments`. */
+      smooth?: boolean;
     }
   | {
       shape: 'sweep';
@@ -120,6 +126,10 @@ export type GenusShapeDto =
       /** A `line` / `polyline` ref, or an inline `path`. */
       along?: string;
       path?: GenusVec3[];
+      /** Fillet radius at path corners. Empty or 0 keeps a sharp miter. */
+      bend?: GenusFormula;
+      /** Curved faces shade as one surface. Sharp corners stay crisp. */
+      smooth?: boolean;
     }
   | { shape: 'opening_part'; part?: 'frame' | 'infill' | 'all' };
 
