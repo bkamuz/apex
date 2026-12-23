@@ -41,7 +41,7 @@ pub use prism::{
 pub use profile::{Justification, Point2, Profile};
 pub use shaped::{ContourLines, ShapedSurface, SurfaceMesh, Underside};
 pub use site_line::{
-    posts_along, profile_line, profile_segments, repeated_line, LineProfile, RepeatedLine,
+    posts_along, profile_line, profile_segments, repeated_line, JoinEnd, LineProfile, RepeatedLine,
     JOINT_GAP,
 };
 pub use sweep::{extrude, sweep, SweepOptions};
