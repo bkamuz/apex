@@ -9,7 +9,7 @@ export interface SidebarPrefs {
 export const SIDEBAR_PREFS_KEY = 'apex.sidebar';
 export const SIDEBAR_MIN_WIDTH = 200;
 export const SIDEBAR_MAX_WIDTH = 480;
-export const SIDEBAR_DEFAULT: SidebarPrefs = { tab: 'model', collapsed: false, width: 248 };
+export const SIDEBAR_DEFAULT: SidebarPrefs = { tab: 'model', collapsed: false, width: 280 };
 
 const TABS: readonly SidebarTab[] = ['views', 'model', 'genera'];
 
